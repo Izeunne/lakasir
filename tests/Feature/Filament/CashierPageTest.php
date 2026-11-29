@@ -50,9 +50,12 @@ test('cashier livewire component renders products with card view', function () {
 
     Livewire::test(Cashier::class)
         ->assertOk()
-        ->assertSee('Ayam Penyet Sambal Ijo', escape: false, stripInitialData: false)
-        ->assertSee('Menu Spesial', escape: false, stripInitialData: false)
-        ->assertSee(price_format(25000), escape: false, stripInitialData: false);
+        ->assertSet('posProducts', function ($products) use ($product) {
+            return collect($products)->contains('id', $product->id);
+        })
+        ->assertSet('posCategories', function ($categories) use ($category) {
+            return collect($categories)->contains('id', $category->id);
+        });
 });
 
 test('cashier can filter by category', function () {

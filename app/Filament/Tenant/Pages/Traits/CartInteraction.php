@@ -1078,7 +1078,7 @@ trait CartInteraction
         $existingPrintedMetaMap = [];
         foreach ($existingItems as $exItem) {
             $sig = $buildSignature($exItem);
-            $exPrintedQty = floatval($exItem['printed_qty'] ?? ($alreadyKitchenPrinted ? ($exItem['qty'] ?? 0) : 0));
+            $exPrintedQty = $alreadyKitchenPrinted ? floatval($exItem['printed_qty'] ?? ($exItem['qty'] ?? 0)) : 0;
             $existingPrintedQtyMap[$sig] = ($existingPrintedQtyMap[$sig] ?? 0) + $exPrintedQty;
             if (! empty($exItem['is_kitchen_printed'])) {
                 $existingPrintedMetaMap[$sig] = $exItem['kitchen_printed_at'] ?? null;
