@@ -1213,4 +1213,335 @@ class PrintBridgeService
 
         return self::buildFilteredCheckerData($selling, $selling->sellingDetails, $defaultPrinter);
     }
+
+    /**
+     * Build clean ESC/POS raw_base64 payload for Cashier receipt (no duplicate qty, no wrapped .000, full timestamp).
+     */
+    public static function buildEscPosReceiptRawBase64(
+        Selling $selling,
+        Collection $details,
+        Printer $printer,
+        int $copyNumber = 1
+    ): string {
+        $cols = ($printer->paper_width === '80mm') ? 48 : 32;
+        $divider = str_repeat('-', $cols);
+        $isBluetooth = strtolower((string) ($printer->connection_type ?? '')) === 'bluetooth';
+        $about = About::first();
+        $showHeader = ($printer->show_header ?? true) && ($copyNumber === 1);
+
+        $cmd = "\x1b\x40\x1b\x4d\x00";
+
+        if ($copyNumber > 1) {
+            $cmd .= "\x1b\x61\x01\x1b\x45\x01*** SALINAN TOKO ***\x1b\x45\x00\n";
+            $cmd .= "\x1b\x61\x00" . $divider . "\n";
+        }
+
+        if ($showHeader && $about) {
+            $cmd .= "\x1b\x61\x01";
+            if (! empty($about->shop_name)) {
+                $cmd .= "\x1d\x21\x01\x1b\x45\x01"
+                    . self::escPosWrap(strtoupper((string) $about->shop_name), $cols)
+                    . "\x1b\x45\x00\x1d\x21\x00\n";
+            }
+            if (! empty($about->shop_location)) {
+                $cmd .= self::escPosWrap((string) $about->shop_location, $cols) . "\n";
+            }
+            if (! empty($about->phone)) {
+                $cmd .= self::escPosWrap('Telp: ' . $about->phone, $cols) . "\n";
+            }
+            if (! empty($about->email)) {
+                $cmd .= self::escPosWrap('Email: ' . $about->email, $cols) . "\n";
+            }
+            if (! empty($about->website)) {
+                $cmd .= self::escPosWrap((string) $about->website, $cols) . "\n";
+            }
+            if (! empty($about->npwp)) {
+                $cmd .= self::escPosWrap('NPWP: ' . $about->npwp, $cols) . "\n";
+            }
+            if (! empty($printer->header)) {
+                $cmd .= self::escPosWrap((string) $printer->header, $cols) . "\n";
+            }
+            $cmd .= "\x1b\x61\x00" . $divider . "\n";
+        } elseif ($copyNumber === 1 && ! empty($printer->header)) {
+            $cmd .= "\x1b\x61\x01" . self::escPosWrap((string) $printer->header, $cols) . "\n";
+            $cmd .= "\x1b\x61\x00" . $divider . "\n";
+        }
+
+        $cmd .= "\x1b\x61\x00";
+        $invoiceCode = (string) ($selling->code ?? ('#' . $selling->id));
+        $timeStr = $selling->date
+            ? date('d/m/Y H:i', strtotime((string) $selling->date))
+            : now()->format('d/m/Y H:i');
+        $cashierName = (string) ($selling->user?->name ?? 'Kasir');
+
+        $cmd .= self::escPosTableRow('No Nota', $invoiceCode, $cols) . "\n";
+        $cmd .= self::escPosTableRow('Waktu', $timeStr, $cols) . "\n";
+        $cmd .= self::escPosTableRow('Kasir', $cashierName, $cols) . "\n";
+
+        if (! empty($selling->order_type_label) && $selling->order_type_label !== '-') {
+            $cmd .= self::escPosTableRow('Kategori', (string) $selling->order_type_label, $cols) . "\n";
+        }
+        if (! empty($selling->table?->number)) {
+            $cmd .= self::escPosTableRow('Meja', (string) $selling->table->number, $cols) . "\n";
+        }
+        if (! empty($selling->member?->name)) {
+            $cmd .= self::escPosTableRow('Pelanggan', (string) $selling->member->name, $cols) . "\n";
+        }
+
+        $cmd .= $divider . "\n";
+
+        $filteredSubtotal = 0.0;
+
+        foreach ($details as $detail) {
+            $rawName = (string) ($detail->product?->name ?? 'Item');
+            $cleanName = self::stripLeadingQty($rawName);
+            $qty = (float) ($detail->qty ?? 1);
+            $grossLine = (float) ($detail->price ?? 0);
+            $itemDiscount = (float) ($detail->discount_price ?? 0);
+            $netLine = $grossLine - $itemDiscount;
+            $unitPrice = $qty > 0 ? ($grossLine / $qty) : $grossLine;
+            $filteredSubtotal += $netLine;
+
+            $qtyStr = (floor($qty) == $qty)
+                ? (string) ((int) $qty)
+                : rtrim(rtrim(number_format($qty, 2, ',', '.'), '0'), ',');
+
+            $cmd .= "\x1b\x45\x01" . self::escPosWrap($cleanName, $cols) . "\x1b\x45\x00\n";
+
+            if (! empty($detail->selected_variations) && is_array($detail->selected_variations)) {
+                foreach ($detail->selected_variations as $v) {
+                    $extra = (! empty($v['price']) && (float) $v['price'] > 0)
+                        ? ' (+' . number_format((float) $v['price'], 0, ',', '.') . ')'
+                        : '';
+                    $varLine = '  - ' . ($v['variation_name'] ?? '') . ': ' . ($v['option_name'] ?? '') . $extra;
+                    $cmd .= self::escPosWrap($varLine, $cols) . "\n";
+                }
+            }
+
+            if (! empty($detail->note)) {
+                $cmd .= self::escPosWrap('  * ' . $detail->note, $cols) . "\n";
+            }
+
+            $leftQtyPrice = '  ' . $qtyStr . ' x ' . number_format($unitPrice, 0, ',', '.');
+            $rightLineTotal = number_format($netLine, 0, ',', '.');
+            $cmd .= self::escPosTableRow($leftQtyPrice, $rightLineTotal, $cols) . "\n";
+
+            if ($itemDiscount > 0) {
+                $cmd .= "\x1b\x61\x02(Diskon: -" . number_format($itemDiscount, 0, ',', '.') . ")\n\x1b\x61\x00";
+            }
+        }
+
+        $cmd .= $divider . "\n";
+
+        if ($printer->print_all_categories) {
+            $subtotal = (float) ($selling->total_price ?? $filteredSubtotal);
+            $totalDiscount = (float) (($selling->total_discount_per_item ?? 0) + ($selling->discount_price ?? 0));
+            $taxRate = (float) ($selling->tax ?? 0);
+            $taxPrice = (float) ($selling->tax_price ?? 0);
+            $grandTotal = (float) ($selling->grand_total_price ?? $selling->total_price ?? $filteredSubtotal);
+
+            $cmd .= self::escPosTableRow('Subtotal', number_format($subtotal, 0, ',', '.'), $cols) . "\n";
+
+            if ($totalDiscount > 0) {
+                $cmd .= self::escPosTableRow('Diskon', '-' . number_format($totalDiscount, 0, ',', '.'), $cols) . "\n";
+            }
+            if ($taxRate > 0) {
+                $cmd .= self::escPosTableRow('Pajak (' . $taxRate . '%)', number_format($taxPrice, 0, ',', '.'), $cols) . "\n";
+            }
+
+            $cmd .= "\x1b\x45\x01" . self::escPosTableRow('TOTAL', number_format($grandTotal, 0, ',', '.'), $cols) . "\x1b\x45\x00\n";
+            $cmd .= $divider . "\n";
+
+            $paymentName = (string) ($selling->paymentMethod?->name ?? 'Tunai');
+            $payed = (float) ($selling->payed_money ?? $grandTotal);
+            $change = (float) ($selling->money_changes ?? max(0, $payed - $grandTotal));
+
+            $cmd .= self::escPosTableRow($paymentName, number_format($payed, 0, ',', '.'), $cols) . "\n";
+            $cmd .= self::escPosTableRow('Kembali', number_format($change, 0, ',', '.'), $cols) . "\n";
+        } else {
+            $cmd .= "\x1b\x45\x01"
+                . self::escPosTableRow('TOTAL (' . $printer->name . ')', number_format($filteredSubtotal, 0, ',', '.'), $cols)
+                . "\x1b\x45\x00\n";
+        }
+
+        $footerText = trim((string) ($printer->footer ?: Setting::get('receipt_footer', 'Terima Kasih Atas Kunjungan Anda')));
+        if ($footerText !== '') {
+            $cmd .= $divider . "\n";
+            $cmd .= "\x1b\x61\x01" . self::escPosWrap($footerText, $cols) . "\n\x1b\x61\x00";
+        }
+
+        $cmd .= $isBluetooth ? "\n\n\n\n" : "\n\n\n\x1d\x56\x00";
+
+        return base64_encode($cmd);
+    }
+
+    /**
+     * Build spacious, tall-font, long-paper ESC/POS raw_base64 payload for Station Checker (DAPUR / BAR / DRAF).
+     */
+    public static function buildEscPosCheckerRawBase64(array $opts): string
+    {
+        $paperWidth = (string) ($opts['paper_width'] ?? '58mm');
+        $cols = ($paperWidth === '80mm') ? 48 : 32;
+        $divider = str_repeat('-', $cols);
+        $isBluetooth = strtolower((string) ($opts['connection_type'] ?? '')) === 'bluetooth';
+
+        $cleanTitle = strtoupper(trim((string) ($opts['station_name'] ?? 'DAPUR')));
+        $cleanTitle = trim((string) preg_replace('/^VIRTUAL\s+PRINTER\s+/i', '', $cleanTitle));
+        $cleanTitle = trim((string) preg_replace('/^VIRTUAL\s+/i', '', $cleanTitle));
+        $cleanTitle = trim((string) preg_replace('/\s*\/\s*CHECKER$/i', '', $cleanTitle));
+        if ($cleanTitle === '') {
+            $cleanTitle = 'DAPUR';
+        }
+
+        $cmd = "\x1b\x40\x1b\x4d\x00";
+        // Top margin so ticket does not sit too close to tear bar / clip
+        $cmd .= "\n\n\x1b\x61\x01\x1d\x21\x01\x1b\x45\x01" . self::escPosClean($cleanTitle) . "\x1b\x45\x00\n";
+
+        if (! empty($opts['badge'])) {
+            $cmd .= '(' . self::escPosClean(strtoupper((string) $opts['badge'])) . ")\n";
+        }
+
+        if (! empty($opts['header'])) {
+            $cmd .= "\x1d\x21\x00" . self::escPosWrap((string) $opts['header'], $cols) . "\n\x1d\x21\x01";
+        }
+
+        $cmd .= "\n\x1b\x61\x00";
+
+        $cashierUpper = strtoupper(trim((string) ($opts['cashier_name'] ?? 'KASIR')));
+        if ($cashierUpper === '') {
+            $cashierUpper = 'KASIR';
+        }
+        $orderType = (! empty($opts['order_type']) && $opts['order_type'] !== '-')
+            ? (string) $opts['order_type']
+            : 'Lainnya';
+
+        $formatMeta = static fn (string $label, string $val): string => str_pad($label, 12, ' ') . ': ' . self::escPosClean($val);
+
+        $cmd .= $formatMeta('No Nota', (string) ($opts['order_number'] ?? '-')) . "\n\n";
+        $cmd .= $formatMeta('Waktu', self::formatCheckerDateTime($opts['order_time'] ?? null)) . "\n\n";
+        $cmd .= $formatMeta('Order', $cashierUpper) . "\n\n";
+        $cmd .= $formatMeta('Jenis Order', $orderType) . "\n\n";
+
+        if (! empty($opts['table_number'])) {
+            $cmd .= $formatMeta('Meja', (string) $opts['table_number']) . "\n\n";
+        }
+
+        // Double divider characteristic of kitchen checker
+        $cmd .= "\x1d\x21\x00\x1b\x45\x00\x1b\x61\x00" . $divider . "\n";
+        $cmd .= "\x1b\x61\x01------\n\n\x1b\x61\x00";
+
+        $items = is_array($opts['items'] ?? null) ? $opts['items'] : [];
+        foreach ($items as $item) {
+            $qty = (float) ($item['qty'] ?? 1);
+            $qtyStr = (floor($qty) == $qty)
+                ? (string) ((int) $qty)
+                : rtrim(rtrim(number_format($qty, 2, ',', '.'), '0'), ',');
+            $prefix = ! empty($item['is_additional']) ? '[TAMBAHAN] ' : '';
+            $itemName = strtoupper(self::stripLeadingQty((string) ($item['name'] ?? 'ITEM')));
+
+            $cmd .= "\x1d\x21\x01\x1b\x45\x01"
+                . self::escPosWrap($prefix . $qtyStr . ' ' . $itemName, $cols)
+                . "\x1b\x45\x00\n";
+
+            if (! empty($item['variations']) && is_array($item['variations'])) {
+                foreach ($item['variations'] as $v) {
+                    $vLabel = is_array($v)
+                        ? (($v['variation_name'] ?? '') . ': ' . ($v['option_name'] ?? ''))
+                        : (string) $v;
+                    $cmd .= self::escPosWrap('  - ' . $vLabel, $cols) . "\n";
+                }
+            }
+
+            if (! empty($item['note'])) {
+                $cmd .= self::escPosWrap('  * ' . $item['note'], $cols) . "\n";
+            }
+
+            $cmd .= "\n";
+        }
+
+        $cmd .= "\x1d\x21\x00\x1b\x45\x00\x1b\x61\x00" . $divider . "\n";
+        $cmd .= "\x1b\x61\x01------\n\n";
+        $cmd .= self::formatCheckerDateTime(now()) . "\n";
+        $cmd .= 'dicetak: ' . self::escPosClean($cashierUpper) . "\n";
+
+        $footer = trim((string) ($opts['footer'] ?? ''));
+        if ($footer !== '' && ! preg_match('/^[-=\s]*.*checker.*[-=\s]*$/i', $footer)) {
+            $cmd .= self::escPosWrap($footer, $cols) . "\n";
+        }
+
+        $cmd .= "\x1b\x61\x00";
+        $cmd .= $isBluetooth ? "\n\n\n\n\n\n" : "\n\n\n\n\n\x1d\x56\x00";
+
+        return base64_encode($cmd);
+    }
+
+    private static function stripLeadingQty(string $name): string
+    {
+        return trim((string) preg_replace('/^\s*(?:\[TAMBAHAN\]\s*)?\d+(?:[.,]\d+)?\s*[xX]\s+/i', '', $name));
+    }
+
+    private static function escPosClean(string $text): string
+    {
+        $normalized = preg_replace('/[\r\n\t]+/', ' ', $text) ?? $text;
+        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $normalized);
+
+        return rtrim($ascii !== false ? $ascii : preg_replace('/[^\x20-\x7E]/', '', $normalized));
+    }
+
+    private static function escPosWrap(string $text, int $cols): string
+    {
+        $clean = self::escPosClean($text);
+        if ($clean === '' || strlen($clean) <= $cols) {
+            return $clean;
+        }
+
+        return wordwrap($clean, $cols, "\n", true);
+    }
+
+    private static function escPosTableRow(string $left, string $right, int $cols): string
+    {
+        $l = self::escPosClean($left);
+        $r = self::escPosClean($right);
+        $totalLen = strlen($l) + strlen($r);
+
+        if ($totalLen < $cols) {
+            return $l . str_repeat(' ', $cols - $totalLen) . $r;
+        }
+
+        // If combined length hits/exceeds width, trim left label gracefully so right value never wraps mid-number!
+        $maxLeft = max(4, $cols - strlen($r) - 1);
+        if (strlen($l) > $maxLeft) {
+            $l = substr($l, 0, $maxLeft);
+        }
+        $spaces = max(1, $cols - strlen($l) - strlen($r));
+
+        return $l . str_repeat(' ', $spaces) . $r;
+    }
+
+    private static function formatCheckerDateTime(mixed $time = null): string
+    {
+        $months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+        try {
+            if ($time instanceof \DateTimeInterface) {
+                $dt = \Carbon\Carbon::instance($time);
+            } elseif (is_string($time) && preg_match('/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/', trim($time), $m)) {
+                $dt = \Carbon\Carbon::create((int) $m[3], (int) $m[2], (int) $m[1], (int) $m[4], (int) $m[5]);
+            } elseif (! empty($time)) {
+                $dt = \Carbon\Carbon::parse((string) $time);
+            } else {
+                $dt = now();
+            }
+        } catch (\Throwable) {
+            $dt = now();
+        }
+
+        $dd = str_pad((string) $dt->day, 2, '0', STR_PAD_LEFT);
+        $mmm = $months[max(0, min(11, $dt->month - 1))];
+        $yy = substr((string) $dt->year, -2);
+        $hh = str_pad((string) $dt->hour, 2, '0', STR_PAD_LEFT);
+        $min = str_pad((string) $dt->minute, 2, '0', STR_PAD_LEFT);
+
+        return "{$dd} {$mmm} {$yy} {$hh}:{$min}";
+    }
 }
