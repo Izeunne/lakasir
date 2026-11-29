@@ -73,7 +73,7 @@ while ($conn = @stream_socket_accept($socket, -1, $peerName)) {
     echo "\n┌──────────────────────────────────────────────────────┐\n";
     echo sprintf("│ CETAK #%d | %s | Dari: %s (%d bytes)\n", $jobCount, $timestamp, $peerName ?: 'client', $byteLen);
     echo "├──────────────────────────────────────────────────────┤\n";
-    foreach (explode("\n", trim($clean)) as $line) {
+    foreach (explode("\n", rtrim($clean, "\r\n")) as $line) {
         echo '│ ' . rtrim($line, "\r") . "\n";
     }
     echo "└──────────────────────────────────────────────────────┘\n";

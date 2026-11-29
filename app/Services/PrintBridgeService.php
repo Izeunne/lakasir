@@ -1002,8 +1002,9 @@ class PrintBridgeService
             'ticket' => [
                 'station_name' => $printer->name,
                 'number' => (string) ($selling->code ?? ('#' . $selling->id)),
-                'order_type' => $selling->order_type_label ?? $selling->order_type ?? null,
-                'table' => $selling->table?->number ?? null,
+                'cashier' => (string) ($selling->user->name ?? 'Kasir'),
+                'order_type' => $selling->order_type_label ?? $selling->order_type ?? 'Lainnya',
+                'table' => $selling->table?->number ? (string) $selling->table->number : null,
                 'notes' => (string) ($selling->note ?? ''),
                 'created_at' => now()->format('H:i'),
                 'items' => $ticketItems,

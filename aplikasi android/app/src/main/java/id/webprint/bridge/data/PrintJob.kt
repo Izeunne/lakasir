@@ -95,11 +95,16 @@ data class PrintJob(
 
         private fun JSONObject.toKitchenTicketPayload(stationJson: JSONObject?): KitchenTicketPayload {
             return KitchenTicketPayload(
-                number = cleanNullable(optString("number")),
+                number = cleanNullable(optString("number")) ?: cleanNullable(optString("title")),
                 notes = cleanNullable(optString("notes")),
                 createdAt = cleanNullable(optString("created_at")),
-                stationName = cleanNullable(optString("station_name")) ?: cleanNullable(stationJson?.optString("name")),
+                stationName = cleanNullable(optString("station_name"))
+                    ?: cleanNullable(stationJson?.optString("name"))
+                    ?: cleanNullable(optString("title")),
                 stationCode = cleanNullable(stationJson?.optString("code")),
+                cashier = cleanNullable(optString("cashier")),
+                orderType = cleanNullable(optString("order_type")),
+                table = cleanNullable(optString("table")),
                 items = optJSONArray("items").toKitchenItems(),
             )
         }
@@ -160,9 +165,12 @@ data class PrintJob(
                     val item = getJSONObject(index)
                     add(
                         KitchenItemPayload(
-                            name = cleanNullable(item.optString("name")).orEmpty(),
-                            qty = item.optDouble("qty", 0.0),
-                            notes = cleanNullable(item.optString("notes")),
+                            name = cleanNullable(item.optString("name"))
+                                ?: cleanNullable(item.optString("product_name"))
+                                .orEmpty(),
+                            qty = item.optDouble("qty", 1.0),
+                            notes = cleanNullable(item.optString("notes"))
+                                ?: item.optJSONArray("notes").toStringList().takeIf { it.isNotEmpty() }?.joinToString(", "),
                             modifiers = item.optJSONArray("modifiers").toStringList(),
                         ),
                     )
@@ -236,6 +244,9 @@ data class KitchenTicketPayload(
     val createdAt: String?,
     val stationName: String?,
     val stationCode: String?,
+    val cashier: String? = null,
+    val orderType: String? = null,
+    val table: String? = null,
     val items: List<KitchenItemPayload>,
 )
 

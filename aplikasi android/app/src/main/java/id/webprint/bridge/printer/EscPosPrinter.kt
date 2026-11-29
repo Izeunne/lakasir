@@ -254,8 +254,9 @@ class EscPosPrinter(
             appendKitchenTicket(output, job, baseColumns)
             if (mode == PrinterMode.BLUETOOTH) {
                 output.write(FEED_6)
-            } else {
                 output.write(FEED_3)
+            } else {
+                output.write(FEED_6)
                 output.write(CUT_FULL)
             }
             return output.toByteArray()
@@ -285,7 +286,6 @@ class EscPosPrinter(
 
         if (layout != null) {
             divider(columns).writeLineTo(output)
-            appendReceiptItemsHeader(output, columns)
             layout.items.forEach { item ->
                 appendReceiptItem(output, item, columns)
             }
@@ -319,24 +319,72 @@ class EscPosPrinter(
         val ticket = job.kitchenTicket
         val transaction = job.transaction
 
-        output.write(ALIGN_CENTER)
-        output.write(BOLD_ON)
-        (ticket?.stationName ?: "KITCHEN").writeLineTo(output)
-        ticket?.number?.let { "#$it".writeLineTo(output) }
-        output.write(BOLD_OFF)
-        output.write(ALIGN_LEFT)
-        divider(columns).writeLineTo(output)
+        val cleanStation = (ticket?.stationName ?: "DAPUR")
+            .replace(Regex("^virtual\\s+printer\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^virtual\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*/\\s*checker$", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .uppercase()
+            .ifBlank { "DAPUR" }
 
-        transaction?.invoice?.let { "Invoice: $it".writeLineTo(output) }
-        transaction?.customer?.let { "Customer: $it".writeLineTo(output) }
-        transaction?.date?.let { "Waktu: $it".writeLineTo(output) }
-        transaction?.orderType?.let { "Tipe: ${normalizeOrderType(it)}".writeLineTo(output) }
-        ticket?.notes?.takeIf { it.isNotBlank() }?.let { "Catatan: $it".writeLineTo(output) }
+        val orderNo = transaction?.invoice ?: ticket?.number ?: "-"
+        val orderTime = formatCheckerDate(transaction?.date ?: ticket?.createdAt)
+        val cashierName = (ticket?.cashier ?: transaction?.customer ?: "KASIR").uppercase()
+        val rawOrderType = ticket?.orderType ?: transaction?.orderType
+        val orderType = if (!rawOrderType.isNullOrBlank() && rawOrderType != "-") normalizeOrderType(rawOrderType) else "Lainnya"
+
+        // Margin atas agar kertas tidak terlalu pendek / mepet penjepit bon dapur
+        output.write(LINE_BREAK)
+        output.write(LINE_BREAK)
+
+        output.write(ALIGN_CENTER)
+        output.write(TALL_ON)
+        output.write(BOLD_ON)
+        cleanStation.writeLineTo(output)
+        output.write(BOLD_OFF)
+        output.write(LINE_BREAK)
+
+        output.write(ALIGN_LEFT)
+        "No Nota     : $orderNo".writeLineTo(output)
+        output.write(LINE_BREAK)
+        "Waktu       : $orderTime".writeLineTo(output)
+        output.write(LINE_BREAK)
+        "Order       : $cashierName".writeLineTo(output)
+        output.write(LINE_BREAK)
+        "Jenis Order : $orderType".writeLineTo(output)
+        output.write(LINE_BREAK)
+
+        ticket?.table?.takeIf { it.isNotBlank() }?.let {
+            "Meja        : $it".writeLineTo(output)
+            output.write(LINE_BREAK)
+        }
+        ticket?.notes?.takeIf { it.isNotBlank() }?.let {
+            "Catatan     : $it".writeLineTo(output)
+            output.write(LINE_BREAK)
+        }
+
+        // Pemisah ganda khas checker dapur
+        output.write(TALL_OFF)
         divider(columns).writeLineTo(output)
+        output.write(ALIGN_CENTER)
+        "------".writeLineTo(output)
+        output.write(LINE_BREAK)
+        output.write(ALIGN_LEFT)
 
         ticket?.items?.forEach { item ->
             appendKitchenItem(output, item, columns)
         }
+
+        // Pemisah penutup + jam cetak & nama petugas
+        output.write(TALL_OFF)
+        output.write(ALIGN_LEFT)
+        divider(columns).writeLineTo(output)
+        output.write(ALIGN_CENTER)
+        "------".writeLineTo(output)
+        output.write(LINE_BREAK)
+        currentCheckerTimestamp().writeLineTo(output)
+        "dicetak: $cashierName".writeLineTo(output)
+        output.write(ALIGN_LEFT)
     }
 
     private fun appendLine(output: ByteArrayOutputStream, line: PrintLine) {
@@ -367,31 +415,33 @@ class EscPosPrinter(
     }
 
     private fun appendReceiptItem(output: ByteArrayOutputStream, item: ReceiptItemPayload, columns: Int) {
-        formatReceiptPrimaryLine(
-            qty = item.detailLeft.orEmpty(),
-            name = item.name,
-            total = item.detailRight.orEmpty(),
-            columns = columns,
-        ).forEach { line ->
+        // Nama menu berdiri sendiri tanpa angka qty di depannya
+        val cleanName = item.name.replace(Regex("^\\s*\\d+(?:[.,]\\d+)?\\s*[xX]\\s+"), "").trim()
+        if (cleanName.isNotBlank()) {
             output.write(BOLD_ON)
-            line.writeLineTo(output)
+            wrapText(cleanName, columns).forEach { line -> line.writeLineTo(output) }
             output.write(BOLD_OFF)
+        }
+
+        item.modifiers.forEach { modifier ->
+            val left = listOf("  - ", modifier.label).filter { it.isNotBlank() }.joinToString("")
+            formatPair(left, modifier.value, columns).forEach { it.writeLineTo(output) }
+        }
+
+        item.notes?.takeIf { it.isNotBlank() }?.let {
+            wrapText("  * $it", columns).forEach { line -> line.writeLineTo(output) }
         }
 
         item.promo?.takeIf { it.isNotBlank() }?.let {
             wrapText("  Promo: $it", columns).forEach { line -> line.writeLineTo(output) }
         }
 
-        item.modifiers.forEach { modifier ->
-            val left = listOf("  ", modifier.label).filter { it.isNotBlank() }.joinToString("")
-            formatPair(left, modifier.value, columns).forEach { it.writeLineTo(output) }
+        val detailLeft = item.detailLeft.orEmpty().trim()
+        val detailRight = item.detailRight.orEmpty().trim()
+        if (detailLeft.isNotBlank() || detailRight.isNotBlank()) {
+            val leftFormatted = if (detailLeft.isNotBlank()) "  $detailLeft" else ""
+            formatPair(leftFormatted, detailRight, columns).forEach { it.writeLineTo(output) }
         }
-
-        item.notes?.takeIf { it.isNotBlank() }?.let {
-            wrapText("  Catatan: $it", columns).forEach { line -> line.writeLineTo(output) }
-        }
-
-        output.write(LINE_BREAK)
     }
 
     private fun appendReceiptItemsHeader(output: ByteArrayOutputStream, columns: Int) {
@@ -469,8 +519,14 @@ class EscPosPrinter(
     }
 
     private fun appendKitchenItem(output: ByteArrayOutputStream, item: KitchenItemPayload, columns: Int) {
+        val cleanName = item.name
+            .replace(Regex("^\\s*\\d+(?:[.,]\\d+)?\\s*[xX]\\s+"), "")
+            .trim()
+            .uppercase()
+
+        output.write(TALL_ON)
         output.write(BOLD_ON)
-        val title = "${formatQty(item.qty)}x ${item.name}"
+        val title = "${formatQty(item.qty)} $cleanName"
         wrapText(title, columns).forEach { it.writeLineTo(output) }
         output.write(BOLD_OFF)
 
@@ -479,7 +535,7 @@ class EscPosPrinter(
         }
 
         item.notes?.takeIf { it.isNotBlank() }?.let {
-            wrapText("Catatan: $it", columns).forEach { line -> line.writeLineTo(output) }
+            wrapText("  * $it", columns).forEach { line -> line.writeLineTo(output) }
         }
 
         output.write(LINE_BREAK)
@@ -583,6 +639,38 @@ class EscPosPrinter(
         return if (value == intValue.toDouble()) intValue.toString() else value.toString()
     }
 
+    private fun formatCheckerDate(raw: String?): String {
+        val months = arrayOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+        if (!raw.isNullOrBlank()) {
+            // Match YYYY-MM-DD HH:mm(:ss)
+            Regex("(\\d{4})-(\\d{2})-(\\d{2})\\s+(\\d{2}):(\\d{2})").find(raw)?.let { m ->
+                val yy = m.groupValues[1].takeLast(2)
+                val mmIdx = (m.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 12) - 1
+                val dd = m.groupValues[3]
+                return "$dd ${months[mmIdx]} $yy ${m.groupValues[4]}:${m.groupValues[5]}"
+            }
+            // Match DD/MM/YYYY HH:mm
+            Regex("(\\d{2})/(\\d{2})/(\\d{2,4})\\s+(\\d{2}):(\\d{2})").find(raw)?.let { m ->
+                val dd = m.groupValues[1]
+                val mmIdx = (m.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 12) - 1
+                val yy = m.groupValues[3].takeLast(2)
+                return "$dd ${months[mmIdx]} $yy ${m.groupValues[4]}:${m.groupValues[5]}"
+            }
+        }
+        return currentCheckerTimestamp()
+    }
+
+    private fun currentCheckerTimestamp(): String {
+        val months = arrayOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+        val cal = java.util.Calendar.getInstance()
+        val dd = cal.get(java.util.Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+        val mmm = months[cal.get(java.util.Calendar.MONTH)]
+        val yy = (cal.get(java.util.Calendar.YEAR) % 100).toString().padStart(2, '0')
+        val hh = cal.get(java.util.Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
+        val min = cal.get(java.util.Calendar.MINUTE).toString().padStart(2, '0')
+        return "$dd $mmm $yy $hh:$min"
+    }
+
     companion object {
         private val printerLock = Any()
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -590,6 +678,8 @@ class EscPosPrinter(
         private val LINE_BREAK = byteArrayOf(0x0A)
         private val BOLD_ON = byteArrayOf(0x1B, 0x45, 0x01)
         private val BOLD_OFF = byteArrayOf(0x1B, 0x45, 0x00)
+        private val TALL_ON = byteArrayOf(0x1D, 0x21, 0x01)
+        private val TALL_OFF = byteArrayOf(0x1D, 0x21, 0x00)
         private val ALIGN_LEFT = byteArrayOf(0x1B, 0x61, 0x00)
         private val ALIGN_CENTER = byteArrayOf(0x1B, 0x61, 0x01)
         private val ALIGN_RIGHT = byteArrayOf(0x1B, 0x61, 0x02)
