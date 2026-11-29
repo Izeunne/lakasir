@@ -2455,10 +2455,10 @@
 
               filteredDetails.forEach(sellingDetail => {
                 let price = sellingDetail.price;
-                printerAction.table([
-                  sellingDetail.product.name,
-                  moneyFormat(sellingDetail.price / sellingDetail.qty) + ' x ' + sellingDetail.qty.toString()
-                ]);
+                const cleanName = typeof window.stripLeadingQty === 'function'
+                  ? window.stripLeadingQty(sellingDetail.product.name)
+                  : sellingDetail.product.name;
+                printerAction.text(cleanName);
                 if (sellingDetail.selected_variations && sellingDetail.selected_variations.length > 0) {
                   sellingDetail.selected_variations.forEach(v => {
                     let extra = v.price > 0 ? ` (+${moneyFormat(v.price)})` : '';
@@ -2470,9 +2470,14 @@
                 }
                 if (sellingDetail.discount_price > 0) {
                   price = price - sellingDetail.discount_price;
-                  printerAction.align('right').text(`(${moneyFormat(sellingDetail.discount_price)})`);
                 }
-                printerAction.align('right').text(moneyFormat(price)).align('left');
+                printerAction.table([
+                  '  ' + sellingDetail.qty.toString() + ' x ' + moneyFormat(sellingDetail.price / sellingDetail.qty),
+                  moneyFormat(price)
+                ]);
+                if (sellingDetail.discount_price > 0) {
+                  printerAction.align('right').text(`(Diskon: -${moneyFormat(sellingDetail.discount_price)})`).align('left');
+                }
               });
 
               printerAction.text(dividerLine);
@@ -2498,50 +2503,28 @@
                 printerAction.text(printerData.footer);
               }
             } else {
-              // FORMAT NOTA CHECKER TANPA HARGA (DAPUR / BAR)
-              printerAction.size(1)
-                .align('center')
-                .text('*** ' + (printerData.name || 'CHECKER').toUpperCase() + ' ***')
-                .size(0);
-              if (printerData.header) {
-                printerAction.text(printerData.header);
-              }
-              printerAction.align('left')
-                .text(dividerLine)
-                .table(['No. Pesanan', currentSelling.code || ('#' + currentSelling.id)])
-                .table(['@lang('Cashier')', currentSelling.user.name]);
-              if (currentSelling.order_type_label && currentSelling.order_type_label !== '-') {
-                printerAction.table(['@lang('Kategori')', currentSelling.order_type_label]);
-              }
-              if (currentSelling.table && currentSelling.table.number) {
-                printerAction.table(['@lang('Table')', currentSelling.table.number]);
-              }
-              printerAction.text(dividerLine);
-
-              let totalQty = 0;
-              filteredDetails.forEach(sellingDetail => {
-                totalQty += Number(sellingDetail.qty || 1);
-                printerAction.text(`${sellingDetail.qty}x  ${sellingDetail.product.name}`);
-                if (sellingDetail.selected_variations && sellingDetail.selected_variations.length > 0) {
-                  sellingDetail.selected_variations.forEach(v => {
-                    printerAction.text(`    - ${v.variation_name}: ${v.option_name}`);
-                  });
-                }
-                if (sellingDetail.note) {
-                  printerAction.text(`    * ${sellingDetail.note}`);
-                }
+              // FORMAT NOTA CHECKER PETUGAS (DAPUR / BAR) — LEGA & PANJANG PROPORSIONAL
+              window.buildStationCheckerTicket(printerAction, {
+                paperWidth: paperWidth,
+                stationName: printerData.name || 'DAPUR',
+                header: printerData.header,
+                footer: printerData.footer,
+                orderNumber: currentSelling.code || ('#' + currentSelling.id),
+                orderTime: currentSelling.date || new Date(),
+                cashierName: currentSelling.user ? currentSelling.user.name : 'Kasir',
+                orderType: currentSelling.order_type_label,
+                tableNumber: currentSelling.table ? currentSelling.table.number : null,
+                items: filteredDetails.map(d => ({
+                  qty: d.qty,
+                  name: d.product ? d.product.name : 'Item',
+                  variations: d.selected_variations || [],
+                  note: d.note || null,
+                })),
               });
-
-              printerAction.text(dividerLine)
-                .table(['TOTAL ITEM', `${totalQty} Porsi/Item`])
-                .align('center');
-
-              if (printerData.footer) {
-                printerAction.text(printerData.footer);
-              }
             }
 
-            const printSuccess = await printerAction.cut().print(printerData.device_id || printerData.printerId || 'kasir');
+            const extraFeed = printerData.show_price ? 0 : 4;
+            const printSuccess = await printerAction.cut(extraFeed).print(printerData.device_id || printerData.printerId || 'kasir');
             if (printSuccess) {
               anyPrinted = true;
             }
@@ -2658,67 +2641,30 @@
           const printer = new Printer(targetDeviceId, paperWidth, printerData.driver || printerData.connection_type || 'bluetooth');
           let printerAction = printer.font('a');
 
-          let stationTitle = (printerData.name || 'ORDER PESANAN').toUpperCase();
-          if (draft.is_reprint) {
-            stationTitle += ' (SALINAN)';
-          } else if (draft.has_additions) {
-            stationTitle += ' (TAMBAHAN)';
-          }
+          const badge = draft.is_reprint ? 'SALINAN' : (draft.has_additions ? 'TAMBAHAN' : null);
 
-          printerAction.size(1)
-            .align('center')
-            .text('*** ' + stationTitle + ' ***')
-            .size(0);
-
-          if (printerData.header) {
-            printerAction.text(printerData.header);
-          }
-
-          printerAction.align('left')
-            .text(dividerLine)
-            .table(['Draf / Order', draft.name || ('#' + draft.id)])
-            .table(['Kasir/Waitress', draft.user ? draft.user.name : '-']);
-
-          if (draft.order_type_label && draft.order_type_label !== '-') {
-            printerAction.table(['Tipe', draft.order_type_label]);
-          }
-          if (draft.table && draft.table.number) {
-            printerAction.table(['Meja', String(draft.table.number)]);
-          }
-          printerAction.table(['Waktu', draft.created_at || '']);
-          printerAction.text(dividerLine);
-
-          let totalQty = 0;
-          items.forEach(item => {
-            totalQty += Number(item.qty || 1);
-            let itemPrefix = item.is_additional ? '[TAMBAHAN] ' : '';
-            printerAction.text(`${itemPrefix}${item.qty}x  ${item.product.name}`);
-
-            if (item.selected_variations && item.selected_variations.length > 0) {
-              item.selected_variations.forEach(v => {
-                printerAction.text(`    - ${v.variation_name}: ${v.option_name}`);
-              });
-            }
-            if (item.note) {
-              printerAction.text(`    * ${item.note}`);
-            }
-            if (printerData.show_price && item.price) {
-              printerAction.align('right').text(moneyFormat(item.price * item.qty)).align('left');
-            }
+          window.buildStationCheckerTicket(printerAction, {
+            paperWidth: paperWidth,
+            stationName: printerData.name || 'DAPUR',
+            badge: badge,
+            header: printerData.header,
+            footer: printerData.footer,
+            orderNumber: draft.name || ('#' + draft.id),
+            orderTime: draft.created_at || new Date(),
+            cashierName: draft.user ? draft.user.name : 'Kasir',
+            orderType: draft.order_type_label,
+            tableNumber: draft.table ? draft.table.number : null,
+            items: items.map(item => ({
+              qty: item.qty,
+              name: item.product ? item.product.name : 'Item',
+              isAdditional: Boolean(item.is_additional),
+              variations: item.selected_variations || [],
+              note: item.note || null,
+            })),
           });
 
-          printerAction.text(dividerLine)
-            .table(['TOTAL ITEM', `${totalQty} Porsi/Item`])
-            .align('center')
-            .text('[STATUS: DRAF - SEGERA DISIAPKAN]')
-            .align('center');
-
-          if (printerData.footer) {
-            printerAction.text(printerData.footer);
-          }
-
           try {
-            const printSuccess = await printerAction.cut().print(targetDeviceId);
+            const printSuccess = await printerAction.cut(4).print(targetDeviceId);
             if (printSuccess) {
               anyPrinted = true;
             }

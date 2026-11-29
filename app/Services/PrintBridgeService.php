@@ -341,10 +341,21 @@ class PrintBridgeService
                         ],
                     ],
                     'ticket' => [
-                        'title' => strtoupper($printer->name) . ' (DRAF)',
+                        'station_name' => $printer->name,
+                        'title' => strtoupper($printer->name),
+                        'number' => (string) ($draft->name ?? ('#' . $draft->id)),
+                        'cashier' => (string) ($draft->user?->name ?? 'Kasir'),
+                        'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
+                        'table' => $draft->table?->number ? (string) $draft->table->number : null,
                         'meta' => $metaRows,
-                        'items' => $ticketItems,
+                        'items' => array_map(fn (array $ti) => array_merge($ti, ['name' => $ti['product_name']]), $ticketItems),
                         'total_items' => $totalQty,
+                    ],
+                    'transaction' => [
+                        'invoice' => (string) ($draft->name ?? ('#' . $draft->id)),
+                        'date' => now()->format('Y-m-d H:i:s'),
+                        'customer' => $draft->member?->name ?? null,
+                        'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
                     ],
                     'payload' => [
                         'draft_id' => $draft->id,
@@ -444,10 +455,21 @@ class PrintBridgeService
                             ],
                         ],
                         'ticket' => [
-                            'title' => strtoupper($fallbackPrinter->name) . ' (DRAF)',
+                            'station_name' => $fallbackPrinter->name,
+                            'title' => strtoupper($fallbackPrinter->name),
+                            'number' => (string) ($draft->name ?? ('#' . $draft->id)),
+                            'cashier' => (string) ($draft->user?->name ?? 'Kasir'),
+                            'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
+                            'table' => $draft->table?->number ? (string) $draft->table->number : null,
                             'meta' => $metaRows,
-                            'items' => $ticketItems,
+                            'items' => array_map(fn (array $ti) => array_merge($ti, ['name' => $ti['product_name']]), $ticketItems),
                             'total_items' => $totalQty,
+                        ],
+                        'transaction' => [
+                            'invoice' => (string) ($draft->name ?? ('#' . $draft->id)),
+                            'date' => now()->format('Y-m-d H:i:s'),
+                            'customer' => $draft->member?->name ?? null,
+                            'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
                         ],
                         'payload' => [
                             'draft_id' => $draft->id,
@@ -785,7 +807,8 @@ class PrintBridgeService
         $filteredSubtotal = 0;
 
         foreach ($details as $detail) {
-            $productName = $detail->product->name ?? 'Item';
+            $rawName = $detail->product->name ?? 'Item';
+            $productName = trim((string) preg_replace('/^\s*\d+(?:[.,]\d+)?\s*[xX]\s+/', '', $rawName));
             $qty = (float) $detail->qty;
             $lineTotal = (float) ($detail->total_price ?? $detail->price ?? 0);
             $unitPrice = $qty > 0 ? ($lineTotal / $qty) : $lineTotal;
@@ -804,7 +827,7 @@ class PrintBridgeService
             $items[] = [
                 'name' => $productName,
                 'qty' => $qty,
-                'detail_left' => number_format($qty, 0, ',', '.') . 'x ' . number_format($unitPrice, 0, ',', '.'),
+                'detail_left' => number_format($qty, 0, ',', '.') . ' x ' . number_format($unitPrice, 0, ',', '.'),
                 'detail_right' => number_format($lineTotal, 0, ',', '.'),
                 'notes' => $detail->note ?? null,
                 'modifiers' => $modifiers,

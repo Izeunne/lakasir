@@ -211,7 +211,21 @@ class Printer {
   }
 
   size(width, height) {
-    this.addCommand('\x1d\x21' + String.fromCharCode((width << 4) | height));
+    const w = Number(width || 0);
+    const h = height !== undefined ? Number(height || 0) : w;
+    this.addCommand('\x1d\x21' + String.fromCharCode((w << 4) | h));
+    return this;
+  }
+
+  tall(enable = true) {
+    // GS ! 0x01 = Lebar normal (32/48 karakter utuh), Tinggi 2x lipat (mudah dibaca petugas dapur/bar)
+    this.addCommand(enable ? '\x1d\x21\x01' : '\x1d\x21\x00');
+    return this;
+  }
+
+  feed(lines = 1) {
+    const count = Math.max(1, parseInt(lines || 1, 10));
+    this.addCommand('\n'.repeat(count));
     return this;
   }
 
@@ -276,8 +290,9 @@ class Printer {
     return this;
   }
 
-  cut() {
-    this.addCommand('\n\n' + '\x1d\x56\x00');
+  cut(extraFeed = 0) {
+    const totalFeed = Math.max(3, 3 + parseInt(extraFeed || 0, 10));
+    this.addCommand('\n'.repeat(totalFeed) + '\x1d\x56\x00');
     return this;
   }
 
@@ -311,15 +326,17 @@ class Printer {
       }
 
       if (!item.text.trim()) {
-        receiptContentHtml += `<div style="height: 8px;"></div>`;
+        receiptContentHtml += `<div style="height: 11px;"></div>`;
         return;
       }
 
       const textAlign = item.align;
       const fontWeight = item.bold || item.doubleSize ? 'bold' : 'normal';
-      const itemFontSize = item.doubleSize ? (is80mm ? '16px' : '14px') : fontSize;
+      const itemFontSize = item.doubleSize ? (is80mm ? '16px' : '14px') : (item.tall ? (is80mm ? '13.5px' : '12.5px') : fontSize);
       const letterSpacing = item.doubleSize ? '0.5px' : 'normal';
       const textTransform = item.doubleSize ? 'uppercase' : 'none';
+      const lineHeight = item.tall ? '1.65' : '1.35';
+      const transformStyle = item.tall ? 'transform: scaleY(1.18); transform-origin: left center; margin: 2px 0;' : '';
 
       receiptContentHtml += `
         <div style="
@@ -328,7 +345,8 @@ class Printer {
           font-size: ${itemFontSize};
           letter-spacing: ${letterSpacing};
           text-transform: ${textTransform};
-          line-height: 1.35;
+          line-height: ${lineHeight};
+          ${transformStyle}
           word-break: break-word;
           white-space: pre-wrap;
           font-family: 'Courier New', Courier, 'Lucida Console', monospace;
@@ -374,6 +392,7 @@ class Printer {
     let currentAlign = 'left';
     let isBold = false;
     let isDoubleSize = false;
+    let isTall = false;
 
     lines.forEach(rawLine => {
       let line = rawLine;
@@ -386,10 +405,15 @@ class Printer {
         currentAlign = 'left';
       }
 
-      if (line.includes('\x1d\x21') && !line.includes('\x1d\x21\x00')) {
-        isDoubleSize = true;
+      if (line.includes('\x1d\x21\x01')) {
+        isTall = true;
+        isDoubleSize = false;
       } else if (line.includes('\x1d\x21\x00')) {
         isDoubleSize = false;
+        isTall = false;
+      } else if (line.includes('\x1d\x21')) {
+        isDoubleSize = true;
+        isTall = false;
       }
 
       if (line.includes('\x1b\x45\x01')) {
@@ -411,11 +435,13 @@ class Printer {
         align: currentAlign,
         bold: isBold,
         doubleSize: isDoubleSize,
+        tall: isTall,
         isDivider: isDivider,
       });
 
       if (line.includes('\x1d\x21\x00')) {
         isDoubleSize = false;
+        isTall = false;
       }
     });
 
@@ -730,4 +756,138 @@ window.printVirtualReceiptPaper = function() {
     printWindow.close();
   }, 300);
 };
+
+// Hilangkan redundansi angka qty di depan nama menu pada struk kasir (misal "2x Nasi Goreng" -> "Nasi Goreng")
+window.stripLeadingQty = function(name) {
+  return String(name || '').replace(/^\s*\d+(?:[.,]\d+)?\s*[xX]\s+/, '').trim();
+};
+
+// Format tanggal ringkas khas nota dapur: "25 Nov 26 10:44"
+window.formatCheckerDateTime = function(input) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  let d = input instanceof Date ? input : null;
+
+  if (!d && typeof input === 'string' && input.trim()) {
+    const raw = input.trim();
+    // Coba format dd/mm/yyyy HH:mm
+    const dmy = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):(\d{2})/);
+    if (dmy) {
+      const yr = dmy[3].length === 2 ? Number('20' + dmy[3]) : Number(dmy[3]);
+      d = new Date(yr, Number(dmy[2]) - 1, Number(dmy[1]), Number(dmy[4]), Number(dmy[5]));
+    } else {
+      const parsed = new Date(raw.replace(' ', 'T'));
+      if (!isNaN(parsed.getTime())) d = parsed;
+    }
+  }
+
+  if (!d || isNaN(d.getTime())) d = new Date();
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mmm = months[d.getMonth()];
+  const yy = String(d.getFullYear()).slice(-2);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd} ${mmm} ${yy} ${hh}:${min}`;
+};
+
+// Builder standar Nota Checker Petugas (Dapur / Bar / Minuman) — lega, huruf tinggi, panjang proporsional
+window.buildStationCheckerTicket = function(printerAction, opts) {
+  const paperWidth = opts.paperWidth || '58mm';
+  const dividerLine = paperWidth === '80mm'
+    ? '------------------------------------------------'
+    : '--------------------------------';
+
+  let cleanTitle = String(opts.stationName || 'DAPUR')
+    .replace(/^virtual\s+printer\s+/i, '')
+    .replace(/^virtual\s+/i, '')
+    .replace(/\s*\/\s*checker$/i, '')
+    .trim()
+    .toUpperCase();
+  if (!cleanTitle) cleanTitle = 'DAPUR';
+
+  // Margin atas agar tidak mepet pisau pemotong / penjepit bon dapur
+  printerAction.feed(2)
+    .align('center')
+    .tall(true)
+    .style('bold')
+    .text(cleanTitle)
+    .style('normal');
+
+  if (opts.badge) {
+    printerAction.text('(' + String(opts.badge).toUpperCase() + ')');
+  }
+
+  if (opts.header) {
+    printerAction.tall(false).text(opts.header).tall(true);
+  }
+
+  printerAction.feed(1).align('left');
+
+  const formatMeta = (label, value) => `${label.padEnd(12, ' ')}: ${value}`;
+  const cashierUpper = String(opts.cashierName || 'KASIR').toUpperCase();
+  const orderTypeLabel = (opts.orderType && opts.orderType !== '-') ? opts.orderType : 'Lainnya';
+
+  printerAction.text(formatMeta('No Nota', opts.orderNumber || '-')).feed(1);
+  printerAction.text(formatMeta('Waktu', window.formatCheckerDateTime(opts.orderTime))).feed(1);
+  printerAction.text(formatMeta('Order', cashierUpper)).feed(1);
+  printerAction.text(formatMeta('Jenis Order', orderTypeLabel)).feed(1);
+
+  if (opts.tableNumber) {
+    printerAction.text(formatMeta('Meja', String(opts.tableNumber))).feed(1);
+  }
+
+  // Pemisah ganda khas checker dapur
+  printerAction.tall(false)
+    .style('normal')
+    .align('left')
+    .text(dividerLine)
+    .align('center')
+    .text('------')
+    .feed(1)
+    .align('left');
+
+  // Daftar menu huruf tinggi & berjarak antar baris
+  const items = Array.isArray(opts.items) ? opts.items : [];
+  items.forEach(item => {
+    const rawQty = Number(item.qty || 1);
+    const qtyStr = Number.isInteger(rawQty) ? String(rawQty) : String(rawQty);
+    const prefix = item.isAdditional ? '[TAMBAHAN] ' : '';
+    const itemName = window.stripLeadingQty(item.name || '').toUpperCase();
+
+    printerAction.tall(true)
+      .style('bold')
+      .text(`${prefix}${qtyStr} ${itemName}`)
+      .style('normal');
+
+    if (Array.isArray(item.variations) && item.variations.length > 0) {
+      item.variations.forEach(v => {
+        const vLabel = v.variation_name ? `${v.variation_name}: ${v.option_name}` : String(v);
+        printerAction.text(`  - ${vLabel}`);
+      });
+    }
+
+    if (item.note) {
+      printerAction.text(`  * ${item.note}`);
+    }
+
+    printerAction.feed(1);
+  });
+
+  // Pemisah penutup + timestamp cetak & nama petugas
+  printerAction.tall(false)
+    .style('normal')
+    .align('left')
+    .text(dividerLine)
+    .align('center')
+    .text('------')
+    .feed(1)
+    .text(window.formatCheckerDateTime(new Date()))
+    .text('dicetak: ' + cashierUpper);
+
+  if (opts.footer && !/^[-=\s]*.*checker.*[-=\s]*$/i.test(String(opts.footer))) {
+    printerAction.text(opts.footer);
+  }
+
+  return printerAction;
+};
+
 

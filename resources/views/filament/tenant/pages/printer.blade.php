@@ -200,7 +200,7 @@
       let action = printer.font('a').align('center');
 
       if (st.show_price) {
-        // Format Struk dengan Harga (Kasir)
+        // Format Struk dengan Harga (Kasir — tanpa qty di depan nama menu)
         action.size(1)
           .text(st.name.toUpperCase())
           .size(0)
@@ -210,46 +210,39 @@
           .table(['Station', st.name])
           .table(['Perangkat', st.device_name || st.device_id])
           .table(['Kategori', st.categories || 'Semua Kategori'])
-          .table(['Tampil Harga', 'YA (Dengan Harga)'])
           .table(['Waktu', new Date().toLocaleTimeString()])
           .text(divider)
-          .table(['Nasi Goreng Spesial', '25.000 x 1'])
-          .align('right')
-          .text('25.000')
-          .align('left')
-          .table(['Es Teh Manis', '6.000 x 2'])
-          .align('right')
-          .text('12.000')
-          .align('left')
+          .text('Nasi Goreng Spesial')
+          .table(['  1 x Rp 25.000', 'Rp 25.000'])
+          .text('Es Teh Manis')
+          .table(['  2 x Rp 6.000', 'Rp 12.000'])
           .text(divider)
-          .table(['TOTAL', 'IDR 37.000'])
+          .table(['TOTAL', 'Rp 37.000'])
           .text(divider)
           .align('center')
           .text(st.footer || 'Terima Kasih');
-      } else {
-        // Format Nota Checker Tanpa Harga (Dapur / Bar)
-        action.size(1)
-          .text('*** ' + st.name.toUpperCase() + ' ***')
-          .size(0)
-          .text(st.header || 'NOTA CHECKER PESANAN')
-          .align('left')
-          .text(divider)
-          .table(['Station', st.name])
-          .table(['Kategori', st.categories])
-          .table(['Mode Nota', 'TANPA HARGA'])
-          .table(['Meja / Tipe', 'Meja 05 (Dine In)'])
-          .table(['Waktu', new Date().toLocaleTimeString()])
-          .text(divider)
-          .text('2x  Contoh Menu (' + (st.categories || 'Pesanan') + ')')
-          .text('    - Variasi: Pilihan Standar')
-          .text('    * Catatan: Segera disiapkan')
-          .text(divider)
-          .table(['TOTAL ITEM', '2 Porsi'])
-          .align('center')
-          .text(st.footer || ('--- ' + st.name.toUpperCase() + ' ---'));
-      }
 
-      await action.cut().print(st.device_id || 'kasir');
+        await action.cut(0).print(st.device_id || 'kasir');
+      } else {
+        // Format Nota Checker Petugas Tanpa Harga (Dapur / Bar — lega & panjang proporsional)
+        window.buildStationCheckerTicket(action, {
+          paperWidth: paperWidth,
+          stationName: st.name || 'DAPUR',
+          header: st.header,
+          footer: st.footer,
+          orderNumber: 'TEST/01/' + new Date().toTimeString().slice(0, 5).replace(':', ''),
+          orderTime: new Date(),
+          cashierName: @js(auth()->user()?->name ?? 'KASIR'),
+          orderType: 'Dine In',
+          tableNumber: '05',
+          items: [
+            { qty: 1, name: 'ES TELER' },
+            { qty: 1, name: 'ES CAMPUR', note: 'Contoh catatan pesanan' },
+          ],
+        });
+
+        await action.cut(4).print(st.device_id || 'kasir');
+      }
     } catch (e) {
       console.error('Error station test print:', e);
     }

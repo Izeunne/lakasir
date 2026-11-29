@@ -290,11 +290,14 @@
 
         <div class="dashed-line"></div>
 
-        <div class="space-y-1 text-[9.5px]">
+        <div class="space-y-1.5 text-[9.5px]">
           @foreach($selling->sellingDetails as $detail)
-            <div class="flex justify-between">
-              <span class="truncate max-w-[150px] font-medium">{{ number_format($detail->qty, 0) }}x {{ $detail->product->name }}</span>
-              <span class="font-bold font-mono">{{ number_format($detail->total_price ?? ($detail->qty * $detail->price), 0, ',', '.') }}</span>
+            <div>
+              <div class="font-bold text-gray-950">{{ $detail->product->name }}</div>
+              <div class="flex justify-between text-gray-600">
+                <span>{{ number_format($detail->qty, 0) }} x {{ number_format($detail->price / max(1, (float) $detail->qty), 0, ',', '.') }}</span>
+                <span class="font-bold font-mono text-gray-950">{{ number_format($detail->total_price ?? $detail->price, 0, ',', '.') }}</span>
+              </div>
             </div>
           @endforeach
         </div>

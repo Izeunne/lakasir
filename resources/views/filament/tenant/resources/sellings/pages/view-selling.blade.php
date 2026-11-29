@@ -271,10 +271,10 @@
 
           filteredDetails.forEach(sellingDetail => {
             let price = sellingDetail.price;
-            printerAction.table([
-              sellingDetail.product.name,
-              moneyFormat(sellingDetail.price / sellingDetail.qty) + ' x ' + sellingDetail.qty.toString()
-            ]);
+            const cleanName = typeof window.stripLeadingQty === 'function'
+              ? window.stripLeadingQty(sellingDetail.product.name)
+              : sellingDetail.product.name;
+            printerAction.text(cleanName);
             if (sellingDetail.selected_variations && sellingDetail.selected_variations.length > 0) {
               sellingDetail.selected_variations.forEach(v => {
                 let extra = v.price > 0 ? ` (+${moneyFormat(v.price)})` : '';
@@ -286,9 +286,14 @@
             }
             if (sellingDetail.discount_price > 0) {
               price = price - sellingDetail.discount_price;
-              printerAction.align('right').text(`(${moneyFormat(sellingDetail.discount_price)})`);
             }
-            printerAction.align('right').text(moneyFormat(price)).align('left');
+            printerAction.table([
+              '  ' + sellingDetail.qty.toString() + ' x ' + moneyFormat(sellingDetail.price / sellingDetail.qty),
+              moneyFormat(price)
+            ]);
+            if (sellingDetail.discount_price > 0) {
+              printerAction.align('right').text(`(Diskon: -${moneyFormat(sellingDetail.discount_price)})`).align('left');
+            }
           });
 
           printerAction.text(dividerLine);
@@ -311,50 +316,29 @@
             printerAction.text(printerData.footer);
           }
         } else {
-          // FORMAT NOTA CHECKER TANPA HARGA (DAPUR / BAR)
-          printerAction.size(1)
-            .align('center')
-            .text('*** ' + (printerData.name || 'CHECKER').toUpperCase() + ' ***')
-            .size(0);
-          if (printerData.header) {
-            printerAction.text(printerData.header);
-          }
-          printerAction.align('left')
-            .text(dividerLine)
-            .table(['No. Pesanan', selling.code || ('#' + selling.id)])
-            .table(['@lang('Cashier')', selling.user.name]);
-          if (selling.order_type_label && selling.order_type_label !== '-') {
-            printerAction.table(['@lang('Kategori')', selling.order_type_label]);
-          }
-          if (selling.table && selling.table.number) {
-            printerAction.table(['@lang('Table')', selling.table.number]);
-          }
-          printerAction.text(dividerLine);
-
-          let totalQty = 0;
-          filteredDetails.forEach(sellingDetail => {
-            totalQty += Number(sellingDetail.qty || 1);
-            printerAction.text(`${sellingDetail.qty}x  ${sellingDetail.product.name}`);
-            if (sellingDetail.selected_variations && sellingDetail.selected_variations.length > 0) {
-              sellingDetail.selected_variations.forEach(v => {
-                printerAction.text(`    - ${v.variation_name}: ${v.option_name}`);
-              });
-            }
-            if (sellingDetail.note) {
-              printerAction.text(`    * ${sellingDetail.note}`);
-            }
+          // FORMAT NOTA CHECKER PETUGAS (DAPUR / BAR) — LEGA & PANJANG PROPORSIONAL
+          window.buildStationCheckerTicket(printerAction, {
+            paperWidth: paperWidth,
+            stationName: printerData.name || 'DAPUR',
+            badge: 'SALINAN',
+            header: printerData.header,
+            footer: printerData.footer,
+            orderNumber: selling.code || ('#' + selling.id),
+            orderTime: selling.date || new Date(),
+            cashierName: selling.user ? selling.user.name : 'Kasir',
+            orderType: selling.order_type_label,
+            tableNumber: selling.table ? selling.table.number : null,
+            items: filteredDetails.map(d => ({
+              qty: d.qty,
+              name: d.product ? d.product.name : 'Item',
+              variations: d.selected_variations || [],
+              note: d.note || null,
+            })),
           });
-
-          printerAction.text(dividerLine)
-            .table(['TOTAL ITEM', `${totalQty} Porsi/Item`])
-            .align('center');
-
-          if (printerData.footer) {
-            printerAction.text(printerData.footer);
-          }
         }
 
-        const printSuccess = await printerAction.cut().print(printerData.device_id || printerData.printerId || 'kasir');
+        const extraFeed = printerData.show_price ? 0 : 4;
+        const printSuccess = await printerAction.cut(extraFeed).print(printerData.device_id || printerData.printerId || 'kasir');
         if (printSuccess) {
           anyPrinted = true;
         }
