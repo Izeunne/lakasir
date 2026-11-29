@@ -46,7 +46,7 @@ class EscPosPrinter(
     fun print(job: PrintJob, device: PrinterDevice) {
         val mode = PrinterMode.fromValue(device.mode)
         val columns = when (PaperWidthPreset.fromValue(device.paperWidthPreset)) {
-            PaperWidthPreset.WIDTH_80 -> 48
+            PaperWidthPreset.WIDTH_80 -> 42
             PaperWidthPreset.CUSTOM -> device.paperWidthColumns
             else -> 32
         }
@@ -338,7 +338,7 @@ class EscPosPrinter(
         output.write(LINE_BREAK)
 
         output.write(ALIGN_CENTER)
-        output.write(TALL_ON)
+        output.write(TALL_OFF)
         output.write(BOLD_ON)
         cleanStation.writeLineTo(output)
         output.write(BOLD_OFF)
@@ -363,11 +363,8 @@ class EscPosPrinter(
             output.write(LINE_BREAK)
         }
 
-        // Pemisah ganda khas checker dapur
-        output.write(TALL_OFF)
+        // Pemisah satu baris utuh tanpa turun baris
         divider(columns).writeLineTo(output)
-        output.write(ALIGN_CENTER)
-        "------".writeLineTo(output)
         output.write(LINE_BREAK)
         output.write(ALIGN_LEFT)
 
@@ -376,12 +373,10 @@ class EscPosPrinter(
         }
 
         // Pemisah penutup + jam cetak & nama petugas
-        output.write(TALL_OFF)
         output.write(ALIGN_LEFT)
         divider(columns).writeLineTo(output)
-        output.write(ALIGN_CENTER)
-        "------".writeLineTo(output)
         output.write(LINE_BREAK)
+        output.write(ALIGN_CENTER)
         currentCheckerTimestamp().writeLineTo(output)
         "dicetak: $cashierName".writeLineTo(output)
         output.write(ALIGN_LEFT)
@@ -524,7 +519,6 @@ class EscPosPrinter(
             .trim()
             .uppercase()
 
-        output.write(TALL_ON)
         output.write(BOLD_ON)
         val title = "${formatQty(item.qty)} $cleanName"
         wrapText(title, columns).forEach { it.writeLineTo(output) }
@@ -613,7 +607,7 @@ class EscPosPrinter(
 
     private fun resolveColumns(paperWidth: String?, fallbackColumns: Int): Int {
         return when (paperWidth?.lowercase()) {
-            "80mm" -> 48
+            "80mm" -> 42
             "58mm" -> 32
             else -> fallbackColumns
         }

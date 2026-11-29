@@ -199,8 +199,8 @@
     const st = payload.printer;
     const paperWidth = st.paper_width || '58mm';
     const divider = paperWidth === '80mm'
-      ? '------------------------------------------------'
-      : '-------------------------------';
+      ? '------------------------------------------'
+      : '--------------------------------';
 
     try {
       const targetId = st.device_id || st.name || 'kasir';

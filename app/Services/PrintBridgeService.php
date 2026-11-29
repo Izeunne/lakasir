@@ -664,15 +664,15 @@ class PrintBridgeService
         $about = About::first();
 
         if ($printer->show_price) {
-            $cols = $paperWidth === '80mm' ? 48 : 32;
+            $cols = $paperWidth === '80mm' ? 42 : 32;
             $divider = str_repeat('-', $cols);
             $isBt = strtolower((string) ($printer->connection_type ?? '')) === 'bluetooth';
 
-            $cmd = "\x1b\x40\x1b\x4d\x00\x1b\x61\x01";
+            $cmd = "\x1b\x40\x1b\x4d\x00\x1d\x21\x00\x1b\x61\x01";
             if (! empty($about?->shop_name)) {
-                $cmd .= "\x1d\x21\x01\x1b\x45\x01" . self::escPosClean(strtoupper($about->shop_name)) . "\x1b\x45\x00\x1d\x21\x00\n";
+                $cmd .= "\x1b\x45\x01" . self::escPosWrap(strtoupper($about->shop_name), $cols) . "\x1b\x45\x00\n";
             } else {
-                $cmd .= "\x1d\x21\x01\x1b\x45\x01" . self::escPosClean(strtoupper($printer->name)) . "\x1b\x45\x00\x1d\x21\x00\n";
+                $cmd .= "\x1b\x45\x01" . self::escPosWrap(strtoupper($printer->name), $cols) . "\x1b\x45\x00\n";
             }
             if (! empty($about?->shop_location)) {
                 $cmd .= self::escPosWrap($about->shop_location, $cols) . "\n";
@@ -1223,13 +1223,13 @@ class PrintBridgeService
         Printer $printer,
         int $copyNumber = 1
     ): string {
-        $cols = ($printer->paper_width === '80mm') ? 48 : 32;
+        $cols = ($printer->paper_width === '80mm') ? 42 : 32;
         $divider = str_repeat('-', $cols);
         $isBluetooth = strtolower((string) ($printer->connection_type ?? '')) === 'bluetooth';
         $about = About::first();
         $showHeader = ($printer->show_header ?? true) && ($copyNumber === 1);
 
-        $cmd = "\x1b\x40\x1b\x4d\x00";
+        $cmd = "\x1b\x40\x1b\x4d\x00\x1d\x21\x00";
 
         if ($copyNumber > 1) {
             $cmd .= "\x1b\x61\x01\x1b\x45\x01*** SALINAN TOKO ***\x1b\x45\x00\n";
@@ -1239,9 +1239,9 @@ class PrintBridgeService
         if ($showHeader && $about) {
             $cmd .= "\x1b\x61\x01";
             if (! empty($about->shop_name)) {
-                $cmd .= "\x1d\x21\x01\x1b\x45\x01"
+                $cmd .= "\x1b\x45\x01"
                     . self::escPosWrap(strtoupper((string) $about->shop_name), $cols)
-                    . "\x1b\x45\x00\x1d\x21\x00\n";
+                    . "\x1b\x45\x00\n";
             }
             if (! empty($about->shop_location)) {
                 $cmd .= self::escPosWrap((string) $about->shop_location, $cols) . "\n";
@@ -1376,12 +1376,12 @@ class PrintBridgeService
     }
 
     /**
-     * Build spacious, tall-font, long-paper ESC/POS raw_base64 payload for Station Checker (DAPUR / BAR / DRAF).
+     * Build spacious, proportional-font, long-paper ESC/POS raw_base64 payload for Station Checker (DAPUR / BAR / DRAF).
      */
     public static function buildEscPosCheckerRawBase64(array $opts): string
     {
         $paperWidth = (string) ($opts['paper_width'] ?? '58mm');
-        $cols = ($paperWidth === '80mm') ? 48 : 32;
+        $cols = ($paperWidth === '80mm') ? 42 : 32;
         $divider = str_repeat('-', $cols);
         $isBluetooth = strtolower((string) ($opts['connection_type'] ?? '')) === 'bluetooth';
 
@@ -1393,16 +1393,16 @@ class PrintBridgeService
             $cleanTitle = 'DAPUR';
         }
 
-        $cmd = "\x1b\x40\x1b\x4d\x00";
+        $cmd = "\x1b\x40\x1b\x4d\x00\x1d\x21\x00";
         // Top margin so ticket does not sit too close to tear bar / clip
-        $cmd .= "\n\n\x1b\x61\x01\x1d\x21\x01\x1b\x45\x01" . self::escPosClean($cleanTitle) . "\x1b\x45\x00\n";
+        $cmd .= "\n\n\x1b\x61\x01\x1b\x45\x01" . self::escPosClean($cleanTitle) . "\x1b\x45\x00\n";
 
         if (! empty($opts['badge'])) {
             $cmd .= '(' . self::escPosClean(strtoupper((string) $opts['badge'])) . ")\n";
         }
 
         if (! empty($opts['header'])) {
-            $cmd .= "\x1d\x21\x00" . self::escPosWrap((string) $opts['header'], $cols) . "\n\x1d\x21\x01";
+            $cmd .= self::escPosWrap((string) $opts['header'], $cols) . "\n";
         }
 
         $cmd .= "\n\x1b\x61\x00";
@@ -1426,9 +1426,8 @@ class PrintBridgeService
             $cmd .= $formatMeta('Meja', (string) $opts['table_number']) . "\n\n";
         }
 
-        // Double divider characteristic of kitchen checker
-        $cmd .= "\x1d\x21\x00\x1b\x45\x00\x1b\x61\x00" . $divider . "\n";
-        $cmd .= "\x1b\x61\x01------\n\n\x1b\x61\x00";
+        // Single clean full-width dashed divider (no wrapped extra dashes)
+        $cmd .= "\x1b\x45\x00\x1b\x61\x00" . $divider . "\n\n";
 
         $items = is_array($opts['items'] ?? null) ? $opts['items'] : [];
         foreach ($items as $item) {
@@ -1439,7 +1438,7 @@ class PrintBridgeService
             $prefix = ! empty($item['is_additional']) ? '[TAMBAHAN] ' : '';
             $itemName = strtoupper(self::stripLeadingQty((string) ($item['name'] ?? 'ITEM')));
 
-            $cmd .= "\x1d\x21\x01\x1b\x45\x01"
+            $cmd .= "\x1b\x45\x01"
                 . self::escPosWrap($prefix . $qtyStr . ' ' . $itemName, $cols)
                 . "\x1b\x45\x00\n";
 
@@ -1459,9 +1458,8 @@ class PrintBridgeService
             $cmd .= "\n";
         }
 
-        $cmd .= "\x1d\x21\x00\x1b\x45\x00\x1b\x61\x00" . $divider . "\n";
-        $cmd .= "\x1b\x61\x01------\n\n";
-        $cmd .= self::formatCheckerDateTime(now()) . "\n";
+        $cmd .= "\x1b\x45\x00\x1b\x61\x00" . $divider . "\n\n";
+        $cmd .= "\x1b\x61\x01" . self::formatCheckerDateTime(now()) . "\n";
         $cmd .= 'dicetak: ' . self::escPosClean($cashierUpper) . "\n";
 
         $footer = trim((string) ($opts['footer'] ?? ''));

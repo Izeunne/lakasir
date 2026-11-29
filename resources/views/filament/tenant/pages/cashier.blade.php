@@ -1075,10 +1075,10 @@
         <div
           class="col-span-1 flex rounded-lg border border-lakasir-primary bg-white dark:bg-gray-800 overflow-hidden shadow-sm">
           <button type="button" @click="quickSaveDraft()" :disabled="isSubmitting"
-            title="{{ __('Simpan draf untuk nanti dan cetak ke dapur') }}"
+            title="{{ __('Cetak tiket draf dan simpan pesanan') }}"
             class="flex-1 flex items-center justify-center gap-1 px-1.5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-lakasir-primary transition hover:bg-lakasir-primary/10 disabled:opacity-50">
-            <x-heroicon-o-bookmark class="h-4 w-4 shrink-0" />
-            <span class="truncate" x-text="activeDraftId ? '{{ __('Update') }}' : '{{ __('Draft') }}'"></span>
+            <x-heroicon-o-printer class="h-4 w-4 shrink-0" />
+            <span class="truncate">{{ __('Print Draft') }}</span>
           </button>
           <button type="button" @click="openSaveDraftModal()" title="{{ __('Kustomisasi Keterangan Draft') }}"
             class="px-1 border-l border-lakasir-primary/20 text-lakasir-primary transition hover:bg-lakasir-primary/10 flex items-center justify-center">
@@ -2398,7 +2398,7 @@
 
           const paperWidth = printerData.paper_width || '58mm';
           const dividerLine = paperWidth === '80mm'
-            ? '------------------------------------------------'
+            ? '------------------------------------------'
             : '--------------------------------';
 
           const targetDeviceId = printerData.device_id || printerData.printerId || 'kasir';
@@ -2424,11 +2424,9 @@
 
               if (shouldShowHeader && about != undefined && about != null) {
                 printerAction.align('center')
-                  .tall(true)
                   .style('bold')
                   .text(String(about.shop_name || '').toUpperCase())
-                  .style('normal')
-                  .tall(false);
+                  .style('normal');
                 if (about.shop_location) {
                   printerAction.text(about.shop_location);
                 }
@@ -2662,8 +2660,8 @@
 
         const paperWidth = printerData.paper_width || '58mm';
         const dividerLine = paperWidth === '80mm'
-          ? '------------------------------------------------'
-          : '-------------------------------';
+          ? '------------------------------------------'
+          : '--------------------------------';
 
         const targetDeviceId = printerData.device_id || printerData.printerId || 'kasir';
         const numCopies = Math.max(1, parseInt(printerData.copies || 1));
@@ -2765,8 +2763,8 @@
 
       const paperWidth = targetPrinter.paper_width || '58mm';
       const dividerLine = paperWidth === '80mm'
-        ? '------------------------------------------------'
-        : '-------------------------------';
+        ? '------------------------------------------'
+        : '--------------------------------';
 
       const targetDeviceId = targetPrinter.device_id || 'kasir';
       const printer = new Printer(targetDeviceId, paperWidth, targetPrinter.driver || targetPrinter.connection_type || 'bluetooth');
@@ -2826,8 +2824,8 @@
 
       const paperWidth = targetPrinter.paper_width || '58mm';
       const dividerLine = paperWidth === '80mm'
-        ? '------------------------------------------------'
-        : '-------------------------------';
+        ? '------------------------------------------'
+        : '--------------------------------';
 
       const targetDeviceId = targetPrinter.device_id || 'kasir';
       const printer = new Printer(targetDeviceId, paperWidth, targetPrinter.driver || targetPrinter.connection_type || 'bluetooth');
@@ -3617,8 +3615,10 @@
         this.isSubmitting = true;
         try {
           const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), true);
+          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
           if (res && res.ok) {
+            this.activeDraftId = res.active_draft_id;
+            this.draftName = res.draft_name;
             this.drafts = res.drafts || [];
             if (res.clear_cart) {
               this.clearCart();
@@ -3646,8 +3646,10 @@
         this.isSubmitting = true;
         try {
           const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), true);
+          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
           if (res && res.ok) {
+            this.activeDraftId = res.active_draft_id;
+            this.draftName = res.draft_name;
             this.drafts = res.drafts || [];
             this.$dispatch('close-modal', { id: 'save-draft-modal' });
             if (res.clear_cart) {
@@ -3668,7 +3670,7 @@
         this.paymentError = '';
         try {
           const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
+          const res = await wire.saveFrontendDraft({ ...this.buildDraftPayload(), is_proceed_payment: true }, false);
           if (res && res.ok) {
             this.activeDraftId = res.active_draft_id;
             this.draftName = res.draft_name;

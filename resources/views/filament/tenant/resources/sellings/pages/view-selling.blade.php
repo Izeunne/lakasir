@@ -206,7 +206,7 @@
         }
 
         const paperWidth = printerData.paper_width || '58mm';
-        const dividerLine = paperWidth === '80mm' ? '------------------------------------------------' : '-------------------------------';
+        const dividerLine = paperWidth === '80mm' ? '------------------------------------------' : '--------------------------------';
         const targetDeviceId = printerData.device_id || printerData.printerId || 'kasir';
         const numCopies = Math.max(1, parseInt(printerData.copies || 1));
 

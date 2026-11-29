@@ -1185,6 +1185,8 @@ trait CartInteraction
                 'is_reprint' => false,
             ];
 
+            $this->dispatch('draft-saved', draft: $draftPayload);
+
             try {
                 \App\Services\PrintBridgeService::queueDraftPrints($savedDraft, $itemsToPrint);
             } catch (\Throwable $e) {
@@ -1207,6 +1209,18 @@ trait CartInteraction
         } else {
             $this->activeDraftId = $savedDraft->id;
             $this->draftName = $savedDraft->name ?? '';
+
+            if (empty($payload['is_proceed_payment'])) {
+                $notificationBody = $didPrint
+                    ? __('Pesanan :name berhasil disimpan sebagai draft dan dikirim ke printer.', ['name' => $savedDraft->name])
+                    : __('Pesanan :name berhasil disimpan sebagai draft aktif.', ['name' => $savedDraft->name]);
+
+                Notification::make()
+                    ->title(__('Draft Pesanan Disimpan'))
+                    ->body($notificationBody)
+                    ->success()
+                    ->send();
+            }
         }
 
         if (method_exists($this, 'refreshPosDrafts')) {

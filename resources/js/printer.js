@@ -2,7 +2,7 @@ class Printer {
   constructor(printerId, paperWidth = '58mm', driver = null) {
     this.commands = '';
     this.paperWidth = paperWidth;
-    this.lineWidth = paperWidth === '80mm' ? 48 : 32;
+    this.lineWidth = paperWidth === '80mm' ? 42 : 32;
     this.printerId = printerId;
     this.driver = driver;
   }
@@ -310,7 +310,7 @@ class Printer {
     const is80mm = this.paperWidth === '80mm';
     const paperWidthPx = is80mm ? '380px' : '290px';
     const fontSize = is80mm ? '12.5px' : '11.5px';
-    const charCols = is80mm ? 48 : 32;
+    const charCols = is80mm ? 42 : 32;
 
     let receiptContentHtml = '';
     let plainText = '';
@@ -789,11 +789,11 @@ window.formatCheckerDateTime = function(input) {
   return `${dd} ${mmm} ${yy} ${hh}:${min}`;
 };
 
-// Builder standar Nota Checker Petugas (Dapur / Bar / Minuman) — lega, huruf tinggi, panjang proporsional
+// Builder standar Nota Checker Petugas (Dapur / Bar / Minuman) — lega, huruf proporsional normal, panjang proporsional
 window.buildStationCheckerTicket = function(printerAction, opts) {
   const paperWidth = opts.paperWidth || '58mm';
   const dividerLine = paperWidth === '80mm'
-    ? '------------------------------------------------'
+    ? '------------------------------------------'
     : '--------------------------------';
 
   let cleanTitle = String(opts.stationName || 'DAPUR')
@@ -804,10 +804,10 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
     .toUpperCase();
   if (!cleanTitle) cleanTitle = 'DAPUR';
 
-  // Margin atas agar tidak mepet pisau pemotong / penjepit bon dapur
-  printerAction.feed(2)
+  // Margin atas agar tidak mepet pisau pemotong / penjepit bon dapur (huruf proporsional normal tanpa ditarik tinggi)
+  printerAction.tall(false)
+    .feed(2)
     .align('center')
-    .tall(true)
     .style('bold')
     .text(cleanTitle)
     .style('normal');
@@ -817,7 +817,7 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
   }
 
   if (opts.header) {
-    printerAction.tall(false).text(opts.header).tall(true);
+    printerAction.text(opts.header);
   }
 
   printerAction.feed(1).align('left');
@@ -835,17 +835,13 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
     printerAction.text(formatMeta('Meja', String(opts.tableNumber))).feed(1);
   }
 
-  // Pemisah ganda khas checker dapur
-  printerAction.tall(false)
-    .style('normal')
+  // Garis pemisah utuh satu baris (42 kolom pada 80mm, 32 kolom pada 58mm)
+  printerAction.style('normal')
     .align('left')
     .text(dividerLine)
-    .align('center')
-    .text('------')
-    .feed(1)
-    .align('left');
+    .feed(1);
 
-  // Daftar menu huruf tinggi & berjarak antar baris
+  // Daftar menu huruf tebal proporsional normal & berjarak antar baris
   const items = Array.isArray(opts.items) ? opts.items : [];
   items.forEach(item => {
     const rawQty = Number(item.qty || 1);
@@ -853,8 +849,7 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
     const prefix = item.isAdditional ? '[TAMBAHAN] ' : '';
     const itemName = window.stripLeadingQty(item.name || '').toUpperCase();
 
-    printerAction.tall(true)
-      .style('bold')
+    printerAction.style('bold')
       .text(`${prefix}${qtyStr} ${itemName}`)
       .style('normal');
 
@@ -873,13 +868,11 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
   });
 
   // Pemisah penutup + timestamp cetak & nama petugas
-  printerAction.tall(false)
-    .style('normal')
+  printerAction.style('normal')
     .align('left')
     .text(dividerLine)
-    .align('center')
-    .text('------')
     .feed(1)
+    .align('center')
     .text(window.formatCheckerDateTime(new Date()))
     .text('dicetak: ' + cashierUpper);
 
@@ -887,6 +880,7 @@ window.buildStationCheckerTicket = function(printerAction, opts) {
     printerAction.text(opts.footer);
   }
 
+  printerAction.align('left');
   return printerAction;
 };
 

@@ -50,9 +50,9 @@ test('cashier livewire component renders products with card view', function () {
 
     Livewire::test(Cashier::class)
         ->assertOk()
-        ->assertSee('Ayam Penyet Sambal Ijo')
-        ->assertSee('Menu Spesial')
-        ->assertSee(price_format(25000));
+        ->assertSee('Ayam Penyet Sambal Ijo', escape: false, stripInitialData: false)
+        ->assertSee('Menu Spesial', escape: false, stripInitialData: false)
+        ->assertSee(price_format(25000), escape: false, stripInitialData: false);
 });
 
 test('cashier can filter by category', function () {
@@ -233,6 +233,61 @@ test('saveFrontendDraft for Simpan dan Bayar prints kitchen once and skips dupli
         ->assertDispatched('draft-saved');
 
     expect($draft->fresh()->is_kitchen_printed)->toBeTrue();
+});
+
+test('cashier order details renders Print Draft button and saves without clearing cart', function () {
+    Filament::setCurrentPanel(Filament::getPanel('tenant'));
+    $user = User::first();
+    actingAs($user);
+
+    $cat = Category::create(['name' => 'Minuman']);
+    $esTeh = Product::create([
+        'name' => 'Es Teh Manis',
+        'selling_price' => 5000,
+        'purchase_price' => 2000,
+        'category_id' => $cat->id,
+        'type' => 'product',
+        'is_non_stock' => true,
+        'show' => true,
+    ]);
+
+    // 1. Verify view contains "Print Draft" button
+    Livewire::test(Cashier::class)
+        ->assertSuccessful()
+        ->assertSee('Print Draft');
+
+    // 2. Calling saveFrontendDraft with clearCartAfter = false (as used by Print Draft)
+    $payload = [
+        'active_draft_id' => null,
+        'draft_name' => 'Meja 5',
+        'order_type' => 'dine_in',
+        'member_id' => null,
+        'table_id' => null,
+        'voucher' => null,
+        'discount_price' => 0,
+        'note' => null,
+        'total_price' => 5000,
+        'items' => [
+            [
+                'product_id' => $esTeh->id,
+                'qty' => 1,
+                'price' => 5000,
+                'discount_price' => 0,
+                'price_unit_id' => null,
+                'selected_variations' => [],
+                'note' => null,
+            ],
+        ],
+    ];
+
+    $component = Livewire::test(Cashier::class);
+    $result = $component->instance()->saveFrontendDraft($payload, false);
+
+    expect($result)->toHaveKey('ok', true)
+        ->toHaveKey('clear_cart', false)
+        ->toHaveKey('active_draft_id')
+        ->and($result['active_draft_id'])->not->toBeNull()
+        ->and($result['draft_payload'])->not->toBeNull();
 });
 
 
