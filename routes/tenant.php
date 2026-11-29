@@ -63,6 +63,17 @@ Route::middleware([
 
             return view('print-bridge-client', compact('baseUrl', 'token', 'outletId', 'type', 'autoStart', 'fullClientUrl'));
         })->name('print-client');
+        Route::get('/downloads/lakasir-bridge.apk', function () {
+            $filePath = public_path('downloads/lakasir-bridge.apk');
+            if (! file_exists($filePath)) {
+                abort(404, 'File APK tidak ditemukan.');
+            }
+
+            return response()->download($filePath, 'lakasir-bridge.apk', [
+                'Content-Type' => 'application/vnd.android.package-archive',
+                'Cache-Control' => 'no-cache, must-revalidate',
+            ]);
+        })->name('download.apk');
         Route::view('/member/sellings/{selling}/print', 'filament.tenant.pages.selling.print-receipt')
             ->name('selling.print');
         Route::get('/member/sellings/{selling}/preview-receipts', [SellingReceiptPdfController::class, 'previewAllReceipts'])

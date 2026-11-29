@@ -134,6 +134,12 @@ class Printer extends Page implements HasActions, HasForms, HasTable
                 ->color('gray')
                 ->url('/print-client.html')
                 ->openUrlInNewTab(),
+
+            Action::make('download_apk')
+                ->label(__('Unduh APK Bridge'))
+                ->icon('heroicon-o-arrow-down-tray')
+                ->color('gray')
+                ->url(fn (): string => DownloadApp::getUrl()),
         ];
     }
 

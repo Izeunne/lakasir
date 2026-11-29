@@ -173,6 +173,7 @@ class PrintBridgeService
                 $copyNum = $i + 1;
                 if ($printer->show_price) {
                     $payloadData = self::buildFilteredReceiptData($selling, $filteredDetails, $printer, $copyNum);
+                    $rawBase64 = self::buildEscPosReceiptRawBase64($selling, $filteredDetails, $printer, $copyNum);
 
                     $queuedJobs[] = PrintQueue::create([
                         'outlet_id' => $outletId,
@@ -183,6 +184,7 @@ class PrintBridgeService
                         'status' => 'queued',
                         'type' => 'receipt',
                         'paper_width' => $paperWidth,
+                        'raw_base64' => $rawBase64,
                         'layout' => $payloadData['layout'],
                         'transaction' => $payloadData['transaction'],
                         'payload' => [
@@ -191,11 +193,32 @@ class PrintBridgeService
                             'target_printer' => $targetPrinter,
                             'paper_width' => $paperWidth,
                             'show_price' => true,
-                            'copy' => $i + 1,
+                            'copy' => $copyNum,
+                            'raw_base64' => $rawBase64,
                         ],
                     ]);
                 } else {
                     $payloadData = self::buildFilteredCheckerData($selling, $filteredDetails, $printer);
+                    $rawBase64 = self::buildEscPosCheckerRawBase64([
+                        'paper_width' => $paperWidth,
+                        'connection_type' => $printer->connection_type,
+                        'station_name' => $printer->name,
+                        'badge' => $copyNum > 1 ? 'SALINAN' : null,
+                        'header' => $printer->header,
+                        'footer' => $printer->footer,
+                        'order_number' => (string) ($selling->code ?? ('#' . $selling->id)),
+                        'order_time' => $selling->date ?: now(),
+                        'cashier_name' => (string) ($selling->user->name ?? 'Kasir'),
+                        'order_type' => $selling->order_type_label ?? $selling->order_type ?? 'Lainnya',
+                        'table_number' => $selling->table?->number ? (string) $selling->table->number : null,
+                        'items' => $filteredDetails->map(fn ($d) => [
+                            'qty' => (float) $d->qty,
+                            'name' => (string) ($d->product->name ?? 'Item'),
+                            'is_additional' => false,
+                            'variations' => is_array($d->selected_variations) ? $d->selected_variations : [],
+                            'note' => $d->note ?? null,
+                        ])->values()->all(),
+                    ]);
 
                     $queuedJobs[] = PrintQueue::create([
                         'outlet_id' => $outletId,
@@ -206,6 +229,7 @@ class PrintBridgeService
                         'status' => 'queued',
                         'type' => 'kitchen_ticket',
                         'paper_width' => $paperWidth,
+                        'raw_base64' => $rawBase64,
                         'layout' => $payloadData['layout'],
                         'ticket' => $payloadData['ticket'],
                         'transaction' => $payloadData['transaction'],
@@ -215,7 +239,8 @@ class PrintBridgeService
                             'target_printer' => $targetPrinter,
                             'paper_width' => $paperWidth,
                             'show_price' => false,
-                            'copy' => $i + 1,
+                            'copy' => $copyNum,
+                            'raw_base64' => $rawBase64,
                         ],
                     ]);
                 }
@@ -319,6 +344,28 @@ class PrintBridgeService
                 ];
             }
 
+            $hasAdditions = $filteredItems->contains(fn ($it) => ! empty($it['is_additional']));
+            $rawBase64 = self::buildEscPosCheckerRawBase64([
+                'paper_width' => $paperWidth,
+                'connection_type' => $printer->connection_type,
+                'station_name' => $printer->name,
+                'badge' => $hasAdditions ? 'TAMBAHAN' : 'DRAF',
+                'header' => $printer->header,
+                'footer' => $printer->footer,
+                'order_number' => (string) ($draft->name ?? ('#' . $draft->id)),
+                'order_time' => $draft->created_at ?: now(),
+                'cashier_name' => (string) ($draft->user?->name ?? 'Kasir'),
+                'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
+                'table_number' => $draft->table?->number ? (string) $draft->table->number : null,
+                'items' => $filteredItems->map(fn ($it) => [
+                    'qty' => (float) ($it['qty'] ?? 1),
+                    'name' => (string) ($it['product']['name'] ?? 'Item'),
+                    'is_additional' => ! empty($it['is_additional']),
+                    'variations' => is_array($it['selected_variations'] ?? null) ? $it['selected_variations'] : [],
+                    'note' => $it['note'] ?? null,
+                ])->values()->all(),
+            ]);
+
             for ($i = 0; $i < $copies; $i++) {
                 $queuedJobs[] = PrintQueue::create([
                     'outlet_id' => $outletId,
@@ -329,6 +376,7 @@ class PrintBridgeService
                     'status' => 'queued',
                     'type' => 'kitchen_ticket',
                     'paper_width' => $paperWidth,
+                    'raw_base64' => $rawBase64,
                     'layout' => [
                         'header' => [
                             'title' => '*** ' . strtoupper($printer->name) . ' (DRAF) ***',
@@ -365,6 +413,7 @@ class PrintBridgeService
                         'paper_width' => $paperWidth,
                         'show_price' => false,
                         'copy' => $i + 1,
+                        'raw_base64' => $rawBase64,
                     ],
                 ]);
             }
@@ -433,6 +482,28 @@ class PrintBridgeService
                     ];
                 }
 
+                $hasAdditions = $itemsCollection->contains(fn ($it) => ! empty($it['is_additional']));
+                $fallbackRawBase64 = self::buildEscPosCheckerRawBase64([
+                    'paper_width' => $paperWidth,
+                    'connection_type' => $fallbackPrinter->connection_type,
+                    'station_name' => $fallbackPrinter->name,
+                    'badge' => $hasAdditions ? 'TAMBAHAN' : 'DRAF',
+                    'header' => $fallbackPrinter->header,
+                    'footer' => $fallbackPrinter->footer,
+                    'order_number' => (string) ($draft->name ?? ('#' . $draft->id)),
+                    'order_time' => $draft->created_at ?: now(),
+                    'cashier_name' => (string) ($draft->user?->name ?? 'Kasir'),
+                    'order_type' => $draft->order_type_label ?? $draft->order_type ?? 'Lainnya',
+                    'table_number' => $draft->table?->number ? (string) $draft->table->number : null,
+                    'items' => $itemsCollection->map(fn ($it) => [
+                        'qty' => (float) ($it['qty'] ?? 1),
+                        'name' => (string) ($it['product']['name'] ?? 'Item'),
+                        'is_additional' => ! empty($it['is_additional']),
+                        'variations' => is_array($it['selected_variations'] ?? null) ? $it['selected_variations'] : [],
+                        'note' => $it['note'] ?? null,
+                    ])->values()->all(),
+                ]);
+
                 for ($i = 0; $i < $copies; $i++) {
                     $queuedJobs[] = PrintQueue::create([
                         'outlet_id' => $outletId,
@@ -443,6 +514,7 @@ class PrintBridgeService
                         'status' => 'queued',
                         'type' => 'kitchen_ticket',
                         'paper_width' => $paperWidth,
+                        'raw_base64' => $fallbackRawBase64,
                         'layout' => [
                             'header' => [
                                 'title' => '*** ' . strtoupper($fallbackPrinter->name) . ' (DRAF) ***',
@@ -479,6 +551,7 @@ class PrintBridgeService
                             'paper_width' => $paperWidth,
                             'show_price' => false,
                             'copy' => $i + 1,
+                            'raw_base64' => $fallbackRawBase64,
                         ],
                     ]);
                 }
@@ -497,7 +570,17 @@ class PrintBridgeService
         string $paperWidth = '58mm',
         ?string $targetPrinter = null
     ): PrintQueue {
+        $selling->loadMissing(['sellingDetails.product', 'paymentMethod', 'member', 'user', 'table']);
         $payloadData = self::buildReceiptData($selling, $paperWidth);
+        $defaultPrinter = new Printer([
+            'name' => 'Kasir',
+            'paper_width' => $paperWidth,
+            'connection_type' => 'bluetooth',
+            'print_all_categories' => true,
+            'show_price' => true,
+            'show_header' => true,
+        ]);
+        $rawBase64 = self::buildEscPosReceiptRawBase64($selling, $selling->sellingDetails, $defaultPrinter, 1);
 
         return PrintQueue::create([
             'outlet_id' => $outletId,
@@ -507,12 +590,14 @@ class PrintBridgeService
             'status' => 'queued',
             'type' => 'receipt',
             'paper_width' => $paperWidth,
+            'raw_base64' => $rawBase64,
             'layout' => $payloadData['layout'],
             'transaction' => $payloadData['transaction'],
             'payload' => [
                 'target_printer' => $targetPrinter,
                 'paper_width' => $paperWidth,
                 'show_price' => true,
+                'raw_base64' => $rawBase64,
             ],
         ]);
     }
@@ -527,7 +612,25 @@ class PrintBridgeService
         string $paperWidth = '80mm',
         ?string $targetPrinter = null
     ): PrintQueue {
+        $selling->loadMissing(['sellingDetails.product', 'user', 'table']);
         $payloadData = self::buildKitchenData($selling, $stationId);
+        $rawBase64 = self::buildEscPosCheckerRawBase64([
+            'paper_width' => $paperWidth,
+            'connection_type' => 'bluetooth',
+            'station_name' => $stationId ?: 'DAPUR',
+            'order_number' => (string) ($selling->code ?? ('#' . $selling->id)),
+            'order_time' => $selling->date ?: now(),
+            'cashier_name' => (string) ($selling->user?->name ?? 'Kasir'),
+            'order_type' => $selling->order_type_label ?? $selling->order_type ?? 'Lainnya',
+            'table_number' => $selling->table?->number ? (string) $selling->table->number : null,
+            'items' => $selling->sellingDetails->map(fn ($d) => [
+                'qty' => (float) $d->qty,
+                'name' => (string) ($d->product->name ?? 'Item'),
+                'is_additional' => false,
+                'variations' => is_array($d->selected_variations) ? $d->selected_variations : [],
+                'note' => $d->note ?? null,
+            ])->values()->all(),
+        ]);
 
         return PrintQueue::create([
             'outlet_id' => $outletId,
@@ -538,12 +641,14 @@ class PrintBridgeService
             'status' => 'queued',
             'type' => 'kitchen_ticket',
             'paper_width' => $paperWidth,
+            'raw_base64' => $rawBase64,
             'ticket' => $payloadData['ticket'],
             'transaction' => $payloadData['transaction'],
             'payload' => [
                 'target_printer' => $targetPrinter,
                 'paper_width' => $paperWidth,
                 'show_price' => false,
+                'raw_base64' => $rawBase64,
             ],
         ]);
     }
@@ -559,6 +664,38 @@ class PrintBridgeService
         $about = About::first();
 
         if ($printer->show_price) {
+            $cols = $paperWidth === '80mm' ? 48 : 32;
+            $divider = str_repeat('-', $cols);
+            $isBt = strtolower((string) ($printer->connection_type ?? '')) === 'bluetooth';
+
+            $cmd = "\x1b\x40\x1b\x4d\x00\x1b\x61\x01";
+            if (! empty($about?->shop_name)) {
+                $cmd .= "\x1d\x21\x01\x1b\x45\x01" . self::escPosClean(strtoupper($about->shop_name)) . "\x1b\x45\x00\x1d\x21\x00\n";
+            } else {
+                $cmd .= "\x1d\x21\x01\x1b\x45\x01" . self::escPosClean(strtoupper($printer->name)) . "\x1b\x45\x00\x1d\x21\x00\n";
+            }
+            if (! empty($about?->shop_location)) {
+                $cmd .= self::escPosWrap($about->shop_location, $cols) . "\n";
+            }
+            if (! empty($printer->header)) {
+                $cmd .= self::escPosWrap($printer->header, $cols) . "\n";
+            }
+            $cmd .= "\x1b\x61\x00" . $divider . "\n";
+            $cmd .= self::escPosTableRow('Station', $printer->name, $cols) . "\n";
+            $cmd .= self::escPosTableRow('Perangkat', (string) ($printer->device_name ?: ($printer->device_id ?: 'Default')), $cols) . "\n";
+            $cmd .= self::escPosTableRow('Waktu', now()->format('d/m/Y H:i'), $cols) . "\n";
+            $cmd .= $divider . "\n";
+            $cmd .= "\x1b\x45\x01Contoh Menu Test\x1b\x45\x00\n";
+            $cmd .= self::escPosTableRow('  2 x 25.000', '50.000', $cols) . "\n";
+            $cmd .= $divider . "\n";
+            $cmd .= "\x1b\x45\x01" . self::escPosTableRow('TOTAL', '50.000', $cols) . "\x1b\x45\x00\n";
+            $cmd .= $divider . "\n";
+            $cmd .= self::escPosTableRow('Tunai', '50.000', $cols) . "\n";
+            $cmd .= self::escPosTableRow('Kembali', '0', $cols) . "\n";
+            $cmd .= "\x1b\x61\x01" . self::escPosWrap($printer->footer ?: 'Test Print Multi-Printer Berhasil!', $cols) . "\n";
+            $cmd .= $isBt ? "\n\n\n\n" : "\n\n\n\x1d\x56\x00";
+            $testRawBase64 = base64_encode($cmd);
+
             $testHeaderRows = [];
             if (!empty($printer->header)) {
                 $testHeaderRows[] = ['label' => '', 'value' => $printer->header];
@@ -589,6 +726,7 @@ class PrintBridgeService
                 'status' => 'queued',
                 'type' => 'receipt',
                 'paper_width' => $paperWidth,
+                'raw_base64' => $testRawBase64,
                 'layout' => [
                     'header' => $printer->header ?: ($about?->shop_name ?? $printer->name),
                     'company' => [
@@ -611,7 +749,7 @@ class PrintBridgeService
                     'items' => [
                         [
                             'name' => 'Contoh Menu Test',
-                            'detail_left' => '2x 25.000',
+                            'detail_left' => '  2 x 25.000',
                             'detail_right' => '50.000',
                             'notes' => 'Test cetak dengan harga',
                         ],
@@ -636,9 +774,32 @@ class PrintBridgeService
                     'target_printer' => $printer->device_id,
                     'paper_width' => $paperWidth,
                     'show_price' => true,
+                    'raw_base64' => $testRawBase64,
                 ],
             ]);
         }
+
+        $checkerTestRawBase64 = self::buildEscPosCheckerRawBase64([
+            'paper_width' => $paperWidth,
+            'connection_type' => $printer->connection_type,
+            'station_name' => $printer->name,
+            'badge' => 'TEST PRINT',
+            'header' => $printer->header,
+            'footer' => $printer->footer,
+            'order_number' => 'TEST-' . now()->format('His'),
+            'order_time' => now(),
+            'cashier_name' => 'ADMIN',
+            'order_type' => 'Dine In',
+            'items' => [
+                [
+                    'qty' => 2,
+                    'name' => 'Contoh Menu ' . ($printer->category_names[0] ?? 'Pesanan'),
+                    'is_additional' => false,
+                    'variations' => [],
+                    'note' => 'Pedas / Less Ice',
+                ],
+            ],
+        ]);
 
         // Checker / Kitchen / Bar Ticket Test (Without Prices)
         return PrintQueue::create([
@@ -649,6 +810,7 @@ class PrintBridgeService
             'status' => 'queued',
             'type' => 'kitchen_ticket',
             'paper_width' => $paperWidth,
+            'raw_base64' => $checkerTestRawBase64,
             'layout' => [
                 'header' => '*** ' . strtoupper($printer->name) . ' ***',
                 'meta_rows' => [
@@ -659,8 +821,8 @@ class PrintBridgeService
                 ],
                 'items' => [
                     [
-                        'name' => '2x  Contoh Menu ' . ($printer->category_names[0] ?? 'Pesanan'),
-                        'detail_left' => 'Qty: 2',
+                        'name' => '2 Contoh Menu ' . ($printer->category_names[0] ?? 'Pesanan'),
+                        'detail_left' => '',
                         'detail_right' => '',
                         'notes' => 'Catatan: Pedas / Less Ice',
                     ],
@@ -695,6 +857,7 @@ class PrintBridgeService
                 'target_printer' => $printer->device_id,
                 'paper_width' => $paperWidth,
                 'show_price' => false,
+                'raw_base64' => $checkerTestRawBase64,
             ],
         ]);
     }

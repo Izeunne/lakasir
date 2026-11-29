@@ -17,6 +17,7 @@ use App\Filament\Tenant\Pages\CartItem;
 use App\Filament\Tenant\Pages\Cashier;
 use App\Filament\Tenant\Pages\CashierReport;
 use App\Filament\Tenant\Pages\Dashboard;
+use App\Filament\Tenant\Pages\DownloadApp;
 use App\Filament\Tenant\Pages\GeneralSetting;
 use App\Filament\Tenant\Pages\Portal;
 use App\Filament\Tenant\Pages\POS;
@@ -225,6 +226,7 @@ class TenantPanelProvider extends PanelProvider
                 $this->generateNavigationItem(GeneralSetting::class),
                 $this->generateNavigationItem(StorePin::class),
                 $this->generateNavigationItem(Printer::class),
+                $this->generateNavigationItem(DownloadApp::class),
             ]),
         ];
     }

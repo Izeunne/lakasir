@@ -65,6 +65,15 @@
           icon="heroicon-o-qr-code">
           {{ __('Setup & QR') }}
         </x-filament::button>
+
+        <x-filament::button
+          tag="a"
+          href="{{ \App\Filament\Tenant\Pages\DownloadApp::getUrl() }}"
+          color="gray"
+          size="sm"
+          icon="heroicon-o-arrow-down-tray">
+          {{ __('Unduh APK') }}
+        </x-filament::button>
       </div>
     </div>
 
