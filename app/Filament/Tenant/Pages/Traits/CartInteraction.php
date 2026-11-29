@@ -1165,21 +1165,26 @@ trait CartInteraction
             $savedDraft = CartDraft::create($draftData)->load(['table', 'member', 'user']);
         }
 
+        $draftPayload = null;
         if ($didPrint) {
+            $cashierName = $savedDraft->user?->name
+                ?? (function_exists('pos_user') ? pos_user()?->name : null)
+                ?? auth()->user()?->name
+                ?? 'Kasir';
+
             $draftPayload = [
                 'id' => $savedDraft->id,
                 'name' => $savedDraft->name,
                 'order_type' => $savedDraft->order_type,
                 'order_type_label' => $savedDraft->order_type_label,
                 'table' => $savedDraft->table ? ['number' => $savedDraft->table->number] : null,
-                'user' => ['name' => Filament::auth()->user()?->name ?? 'Kasir'],
+                'user' => ['name' => $cashierName],
                 'created_at' => now()->format('d/m/Y H:i'),
                 'items_to_print' => $itemsToPrint,
                 'has_additions' => collect($itemsToPrint)->contains('is_additional', true),
                 'is_reprint' => false,
             ];
 
-            $this->dispatch('draft-saved', draft: $draftPayload);
             try {
                 \App\Services\PrintBridgeService::queueDraftPrints($savedDraft, $itemsToPrint);
             } catch (\Throwable $e) {
@@ -1215,10 +1220,12 @@ trait CartInteraction
             'draft_name' => $savedDraft->name,
             'is_kitchen_printed' => (bool) $savedDraft->is_kitchen_printed,
             'printed_to_kitchen' => $didPrint,
+            'draft_payload' => $draftPayload,
             'drafts' => $this->posDrafts ?? [],
         ];
     }
 
+    #[Renderless]
     public function deleteFrontendDraft(int $draftId): array
     {
         CartDraft::whereKey($draftId)->delete();
@@ -1239,16 +1246,36 @@ trait CartInteraction
 
         return [
             'ok' => true,
+            'deleted_id' => $draftId,
             'drafts' => $this->posDrafts ?? [],
         ];
     }
 
+    #[Renderless]
     public function printFrontendDraft(int $draftId): array
     {
-        $this->printDraft($draftId, true);
+        $draftPayload = $this->printDraft($draftId, true, false);
+
+        if (! $draftPayload) {
+            if (method_exists($this, 'refreshPosDrafts')) {
+                $this->refreshPosDrafts();
+            }
+
+            Notification::make()
+                ->title(__('Draft Tidak Ditemukan'))
+                ->body(__('Draft pesanan tidak ditemukan atau daftar item kosong.'))
+                ->warning()
+                ->send();
+
+            return [
+                'ok' => false,
+                'drafts' => $this->posDrafts ?? [],
+            ];
+        }
 
         return [
             'ok' => true,
+            'draft_payload' => $draftPayload,
             'drafts' => $this->posDrafts ?? [],
         ];
     }
