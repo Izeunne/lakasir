@@ -8,6 +8,7 @@ use App\Models\Tenants\Product;
 use App\Models\Tenants\Table;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
+use Livewire\Attributes\Renderless;
 
 trait CartInteraction
 {

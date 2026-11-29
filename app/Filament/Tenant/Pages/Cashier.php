@@ -58,7 +58,7 @@ class Cashier extends Page implements HasForms, HasTable
 
     public Collection $cartItems;
 
-    public Collection $cartDrafts;
+    protected ?Collection $cartDrafts = null;
 
     public Collection $availableVoucher;
 
