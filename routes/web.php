@@ -40,6 +40,14 @@ if (app()->environment('local')) {
 
 Route::middleware([
     'web',
+    'auth',
+])->group(function () {
+    Route::post('/member/printer/lan-relay', [\App\Http\Controllers\PrinterController::class, 'lanRelay'])
+        ->name('web.printer.lan-relay');
+});
+
+Route::middleware([
+    'web',
 ])
     ->prefix('admin')
     ->group(function () {

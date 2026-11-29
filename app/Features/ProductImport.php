@@ -8,6 +8,6 @@ class ProductImport
 
     public function resolve(mixed $scope): mixed
     {
-        return false;
+        return true;
     }
 }

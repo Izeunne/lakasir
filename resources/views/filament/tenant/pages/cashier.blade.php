@@ -2153,31 +2153,36 @@
     window.lakasirLocale = @js($locale);
     let selling = null;
     $wire.on('selling-created', (event) => {
-      selling = event.selling;
-      const skipKitchenPrint = Boolean(event.skipKitchenPrint);
+      const payload = Array.isArray(event) ? event[0] : event;
+      selling = payload?.selling || payload;
+      const skipKitchenPrint = Boolean(payload?.skipKitchenPrint);
       $wire.dispatch('close-modal', {
         id: 'proceed-the-payment'
       });
 
       $wire.dispatch('open-modal', {
         id: 'success-modal',
-        money_changes: selling.money_changes
+        money_changes: selling ? selling.money_changes : 0
       });
       setTimeout(() => {
         const changesEl = document.getElementById('changes');
-        if (changesEl) changesEl.innerHTML = moneyFormat(selling.money_changes);
+        if (changesEl && selling) changesEl.innerHTML = moneyFormat(selling.money_changes);
       }, 300);
 
       // PENCETAKAN OTOMATIS MULTI-PRINTER SAAT TRANSAKSI SELESAI
       setTimeout(() => {
-        executeMultiPrinterPrint(selling, true, skipKitchenPrint);
+        if (selling) {
+          executeMultiPrinterPrint(selling, true, skipKitchenPrint);
+        }
       }, 500);
     });
 
     $wire.on('draft-saved', (event) => {
-      if (event && event.draft) {
+      const payload = Array.isArray(event) ? event[0] : event;
+      const draft = payload?.draft || payload;
+      if (draft) {
         setTimeout(() => {
-          executeDraftPrint(event.draft);
+          executeDraftPrint(draft);
         }, 300);
       }
     });
@@ -2185,11 +2190,13 @@
     let shiftPrintQueue = Promise.resolve();
 
     $wire.on('open-shift-printed', (event) => {
-      if (event && event.slip) {
+      const payload = Array.isArray(event) ? event[0] : event;
+      const slip = payload?.slip || payload;
+      if (slip) {
         shiftPrintQueue = shiftPrintQueue.then(() => new Promise((resolve) => {
           setTimeout(async () => {
             try {
-              await executeOpenShiftPrint(event.slip);
+              await executeOpenShiftPrint(slip);
             } finally {
               resolve();
             }
@@ -2199,11 +2206,13 @@
     });
 
     $wire.on('close-shift-printed', (event) => {
-      if (event && event.report) {
+      const payload = Array.isArray(event) ? event[0] : event;
+      const report = payload?.report || payload;
+      if (report) {
         shiftPrintQueue = shiftPrintQueue.then(() => new Promise((resolve) => {
           setTimeout(async () => {
             try {
-              await executeCloseShiftPrint(event.report);
+              await executeCloseShiftPrint(report);
             } finally {
               resolve();
             }
@@ -2346,7 +2355,7 @@
             const isMerchantCopy = (copyIndex > 1);
             const shouldShowHeader = (printerData.show_header !== false && printerData.show_header !== 0) && !isMerchantCopy;
 
-            const printer = new Printer(targetDeviceId, paperWidth);
+            const printer = new Printer(targetDeviceId, paperWidth, printerData.driver || printerData.connection_type);
             let printerAction = printer.font('a');
 
             if (printerData.show_price) {
@@ -2539,6 +2548,7 @@
         'device_id' => $p->device_id,
         'device_name' => $p->device_name,
         'driver' => $p->connection_type,
+        'connection_type' => $p->connection_type,
         'paper_width' => $p->paper_width ?: '58mm',
         'print_all_categories' => (bool) $p->print_all_categories,
         'category_ids' => array_map('intval', $p->category_ids ?? []),
@@ -2557,7 +2567,8 @@
           name: legacyPrinter.name || 'Printer Kasir',
           printerId: legacyPrinter.printerId || 'kasir',
           device_id: legacyPrinter.printerId || 'kasir',
-          driver: legacyPrinter.driver || 'usb',
+          driver: legacyPrinter.driver || 'bluetooth',
+          connection_type: legacyPrinter.driver || 'bluetooth',
           paper_width: legacyPrinter.paper_width || '58mm',
           print_all_categories: true,
           category_ids: [],
@@ -2571,7 +2582,7 @@
       if (printersList.length === 0) {
         if (typeof FilamentNotification !== 'undefined') {
           const notif = new FilamentNotification()
-            .title('You should choose the printer first in printer setting')
+            .title('Silakan atur printer terlebih dahulu di pengaturan printer.')
             .danger();
           if (typeof FilamentNotificationAction !== 'undefined') {
             notif.actions([
@@ -2586,37 +2597,11 @@
         return;
       }
 
-      // Jika background service print bridge sedang aktif, server queue sudah menangani cetak draf:
-      if (window.LakasirBridge && typeof window.LakasirBridge.isServiceRunning === 'function' && window.LakasirBridge.isServiceRunning()) {
-        console.log('Background Print Bridge aktif; memicu pencetakan otomatis draf via server queue...');
-        if (typeof window.LakasirBridge.triggerPoll === 'function') {
-          window.LakasirBridge.triggerPoll();
-        }
-        return;
-      }
-
       let anyPrinted = false;
 
-      // Hanya cetak ke printer yang diset sebagai printer dapur / checker / print_on_draft
-      for (const printerData of printersList) {
-        const isDraftPrinter = Boolean(printerData.print_on_draft) || !printerData.show_price;
-
-        if (!isDraftPrinter) {
-          continue;
-        }
-
-        // Filter item berdasarkan kategori printer station
-        const allItems = draft.items_to_print;
-        const filteredItems = printerData.print_all_categories
-          ? allItems
-          : allItems.filter(item => {
-            const catId = item.product && item.product.category_id ? parseInt(item.product.category_id, 10) : null;
-            return catId !== null && Array.isArray(printerData.category_ids) && printerData.category_ids.includes(catId);
-          });
-
-        if (filteredItems.length === 0) {
-          continue;
-        }
+      // Helper untuk mencetak draf ke satu printer station
+      const printToStation = async (printerData, items) => {
+        if (!items || items.length === 0) return false;
 
         const paperWidth = printerData.paper_width || '58mm';
         const dividerLine = paperWidth === '80mm'
@@ -2627,7 +2612,7 @@
         const numCopies = Math.max(1, parseInt(printerData.copies || 1));
 
         for (let copyIndex = 1; copyIndex <= numCopies; copyIndex++) {
-          const printer = new Printer(targetDeviceId, paperWidth);
+          const printer = new Printer(targetDeviceId, paperWidth, printerData.driver || printerData.connection_type || 'bluetooth');
           let printerAction = printer.font('a');
 
           let stationTitle = (printerData.name || 'ORDER PESANAN').toUpperCase();
@@ -2661,7 +2646,7 @@
           printerAction.text(dividerLine);
 
           let totalQty = 0;
-          filteredItems.forEach(item => {
+          items.forEach(item => {
             totalQty += Number(item.qty || 1);
             let itemPrefix = item.is_additional ? '[TAMBAHAN] ' : '';
             printerAction.text(`${itemPrefix}${item.qty}x  ${item.product.name}`);
@@ -2695,15 +2680,42 @@
               anyPrinted = true;
             }
           } catch (err) {
-            console.error('Draft print error:', err);
+            console.error('Draft print error pada target ' + targetDeviceId + ':', err);
           }
+        }
+        return true;
+      };
+
+      // 1. Kirim ke printer station yang khusus diset sebagai printer dapur / bar / checker
+      const dedicatedDraftPrinters = printersList.filter(p => Boolean(p.print_on_draft) || !p.show_price);
+
+      for (const printerData of dedicatedDraftPrinters) {
+        const allItems = draft.items_to_print;
+        const filteredItems = printerData.print_all_categories
+          ? allItems
+          : allItems.filter(item => {
+            const catId = item.product && item.product.category_id ? parseInt(item.product.category_id, 10) : null;
+            return catId !== null && Array.isArray(printerData.category_ids) && printerData.category_ids.includes(catId);
+          });
+
+        if (filteredItems.length > 0) {
+          await printToStation(printerData, filteredItems);
         }
       }
 
-      if (anyPrinted) {
+      // 2. FALLBACK: Jika belum ada printer yang mencetak (misal hanya ada printer kasir atau item tidak cocok dengan stasiun checker),
+      // cetak seluruh draf ke printer kasir / printer default agar draf tidak pernah gagal/hilang!
+      if (!anyPrinted) {
+        const fallbackPrinter = printersList.find(p => p.show_price) || printersList[0];
+        if (fallbackPrinter) {
+          await printToStation(fallbackPrinter, draft.items_to_print);
+        }
+      }
+
+      if (anyPrinted && typeof FilamentNotification !== 'undefined') {
         new FilamentNotification()
-          .title('@lang('Tiket Draf Otomatis Tercetak')')
-          .body('@lang('Pesanan draf telah otomatis dikirim ke printer station terkait.')')
+          .title('@lang('Tiket Draf Berhasil Dicetak')')
+          .body('@lang('Pesanan draf telah berhasil dikirim ke printer.')')
           .success()
           .send();
       }
@@ -2714,9 +2726,12 @@
 
       const dbPrinters = @js(\App\Models\Tenants\Printer::active()->orderBy('id')->get()->map(fn($p) => [
         'id' => $p->id,
+        'name' => $p->name,
         'device_id' => $p->device_id,
         'paper_width' => $p->paper_width ?: '58mm',
         'show_price' => (bool) $p->show_price,
+        'driver' => $p->connection_type,
+        'connection_type' => $p->connection_type,
       ])->values());
 
       const legacyPrinter = getPrinter();
@@ -2725,6 +2740,7 @@
         : {
           device_id: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.printerId) ? legacyPrinter.printerId : 'kasir',
           paper_width: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.paper_width) ? legacyPrinter.paper_width : '58mm',
+          driver: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.driver) ? legacyPrinter.driver : 'bluetooth',
         };
 
       const paperWidth = targetPrinter.paper_width || '58mm';
@@ -2732,7 +2748,8 @@
         ? '------------------------------------------------'
         : '-------------------------------';
 
-      const printer = new Printer(targetPrinter.device_id || 'kasir', paperWidth);
+      const targetDeviceId = targetPrinter.device_id || 'kasir';
+      const printer = new Printer(targetDeviceId, paperWidth, targetPrinter.driver || targetPrinter.connection_type || 'bluetooth');
       let printerAction = printer.font('a');
 
       printerAction.size(1)
@@ -2758,7 +2775,11 @@
         .text('\n')
         .cut();
 
-      await printerAction.print(targetPrinter.device_id || 'kasir');
+      try {
+        await printerAction.print(targetDeviceId);
+      } catch (err) {
+        console.error('Open shift print error:', err);
+      }
     }
 
     async function executeCloseShiftPrint(report) {
@@ -2770,6 +2791,8 @@
         'device_id' => $p->device_id,
         'paper_width' => $p->paper_width ?: '58mm',
         'show_price' => (bool) $p->show_price,
+        'driver' => $p->connection_type,
+        'connection_type' => $p->connection_type,
       ])->values());
 
       const legacyPrinter = getPrinter();
@@ -2778,6 +2801,7 @@
         : {
           device_id: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.printerId) ? legacyPrinter.printerId : 'kasir',
           paper_width: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.paper_width) ? legacyPrinter.paper_width : '58mm',
+          driver: (legacyPrinter && !(legacyPrinter instanceof Error) && legacyPrinter.driver) ? legacyPrinter.driver : 'bluetooth',
         };
 
       const paperWidth = targetPrinter.paper_width || '58mm';
@@ -2785,7 +2809,8 @@
         ? '------------------------------------------------'
         : '-------------------------------';
 
-      const printer = new Printer(targetPrinter.device_id || 'kasir', paperWidth);
+      const targetDeviceId = targetPrinter.device_id || 'kasir';
+      const printer = new Printer(targetDeviceId, paperWidth, targetPrinter.driver || targetPrinter.connection_type || 'bluetooth');
       let printerAction = printer.font('a');
 
       let title = report.is_temporary ? 'CEK SHIFT SEMENTARA (X-REPORT)' : 'LAPORAN TUTUP KASIR (Z-REPORT)';
@@ -2858,7 +2883,11 @@
         .text('\n')
         .cut();
 
-      await printerAction.print(targetPrinter.device_id || 'kasir');
+      try {
+        await printerAction.print(targetDeviceId);
+      } catch (err) {
+        console.error('Close shift print error:', err);
+      }
     }
 
     document.getElementById("printReceiptButton").addEventListener('click', async (event) => {

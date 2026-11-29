@@ -16,8 +16,11 @@ class PrintQueueController extends Controller
     {
         $this->ensureTenancyInitialized($request);
 
-        $expectedToken = config('services.print_bridge.token', env('PRINT_BRIDGE_TOKEN', 'lakasir-print-token-2026'));
-        $receivedToken = $request->query('token') ?? $request->header('X-Bridge-Token') ?? $request->bearerToken();
+        $expectedToken = config('services.print_bridge.token') ?: env('PRINT_BRIDGE_TOKEN', 'lakasir-print-token-2026');
+        $receivedToken = $request->query('token')
+            ?? $request->input('token')
+            ?? $request->header('X-Bridge-Token')
+            ?? $request->bearerToken();
 
         if (empty($expectedToken) || !hash_equals((string) $expectedToken, (string) $receivedToken)) {
             abort(401, 'Token print queue tidak valid.');
@@ -26,6 +29,11 @@ class PrintQueueController extends Controller
 
     private function ensureTenancyInitialized(Request $request): void
     {
+        $centralDomains = array_filter(config('tenancy.central_domains', []));
+        if (empty($centralDomains)) {
+            return;
+        }
+
         if (function_exists('tenancy') && ! tenancy()->initialized) {
             $tenantId = $request->query('tenant') ?? $request->header('X-Tenant') ?? $request->query('tenant_id');
             if ($tenantId && class_exists(\App\Tenant::class)) {

@@ -13,12 +13,14 @@ class Printer {
 
     // 0. VIRTUAL / SIMULATOR MODE:
     const currentPrinter = typeof getPrinter === 'function' ? getPrinter() : null;
-    const isVirtual = this.printerId === 'virtual_simulator' ||
+    const isVirtual = String(this.driver || '').toLowerCase() === 'virtual' ||
+                      String(this.printerId || '').toLowerCase().startsWith('virtual') ||
+                      String(targetPrinter || '').toLowerCase().startsWith('virtual') ||
                       (currentPrinter && !(currentPrinter instanceof Error) && currentPrinter.driver === 'virtual');
 
     if (isVirtual) {
-      console.log('Mencetak ke Virtual Thermal Simulator...');
-      this.renderVirtualReceipt(commands);
+      console.log('Mencetak ke Virtual Thermal Simulator (' + targetPrinter + ')...');
+      this.renderVirtualReceipt(commands, targetPrinter);
       this.clearCommands();
       if (typeof FilamentNotification !== 'undefined') {
         new FilamentNotification()
@@ -63,10 +65,63 @@ class Printer {
       }
     }
 
-    // 2. BRIDGE QUEUE (Bluetooth / LAN / Mobile saat diakses di browser biasa):
-    const isBridgeNetworkOrBt = ['bluetooth', 'lan', 'mobile', 'network'].includes(String(this.driver || '').toLowerCase()) ||
+    // 2. DIRECT LAN / TCP RELAY (saat dibuka di browser biasa tanpa Android WebView):
+    const driverLower = String(this.driver || '').toLowerCase();
+    const targetStr = String(targetPrinter || this.printerId || '');
+    const isLanPrinter = driverLower === 'lan' || driverLower === 'network' || /^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(targetStr);
+
+    if (isLanPrinter) {
+      try {
+        const bytes = new Uint8Array(commands.length);
+        for (let i = 0; i < commands.length; i++) {
+          bytes[i] = commands.charCodeAt(i) & 0xff;
+        }
+        let binary = '';
+        for (let i = 0; i < bytes.byteLength; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        const base64 = window.btoa(binary);
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+        const res = await fetch('/member/printer/lan-relay', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-CSRF-TOKEN': csrf,
+          },
+          body: JSON.stringify({
+            target: targetStr,
+            raw_base64: base64,
+          }),
+        });
+
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success) {
+          console.log(`Struk berhasil dikirim langsung ke Printer LAN (${json.host}:${json.port}, ${json.bytes_sent} bytes)`);
+          this.clearCommands();
+          return true;
+        } else {
+          console.warn('LAN relay gagal, fallback ke antrean Print Bridge:', json.message || res.status);
+          if (typeof FilamentNotification !== 'undefined') {
+            new FilamentNotification()
+              .title('Koneksi Printer LAN Gagal')
+              .body(json.message || 'Tidak dapat menghubungi IP/Port printer LAN.')
+              .danger()
+              .send();
+          }
+          this.clearCommands();
+          return false;
+        }
+      } catch (lanErr) {
+        console.error('Error LAN relay:', lanErr);
+      }
+    }
+
+    // 3. BRIDGE QUEUE (Bluetooth / Mobile saat diakses di browser biasa):
+    const isBridgeBtOrMobile = ['bluetooth', 'mobile'].includes(driverLower) ||
       (!this.driver && typeof this.printerId === 'string' && isNaN(Number(this.printerId)));
-    if (isBridgeNetworkOrBt) {
+    if (isBridgeBtOrMobile) {
       console.log('Job cetak dikirim melalui antrean Print Bridge server untuk printer:', targetPrinter);
       this.clearCommands();
       return true;
@@ -234,15 +289,8 @@ class Printer {
     this.commands = '';
   }
 
-  renderVirtualReceipt(rawCommands) {
+  renderVirtualReceipt(rawCommands, targetLabel = 'kasir') {
     const parsedLines = this.parseEscPos(rawCommands);
-
-    let modal = document.getElementById('lakasir-virtual-printer-modal');
-    if (!modal) {
-      modal = document.createElement('div');
-      modal.id = 'lakasir-virtual-printer-modal';
-      document.body.appendChild(modal);
-    }
 
     const is80mm = this.paperWidth === '80mm';
     const paperWidthPx = is80mm ? '380px' : '290px';
@@ -289,146 +337,34 @@ class Printer {
       `;
     });
 
-    modal.innerHTML = `
-      <div style="
-        position: fixed;
-        inset: 0;
-        z-index: 99999;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: rgba(15, 23, 42, 0.75);
-        backdrop-filter: blur(4px);
-        padding: 16px;
-        overflow-y: auto;
-      " onclick="if(event.target === this) window.closeVirtualReceiptSimulator();">
-        <div style="
-          background: #ffffff;
-          border-radius: 16px;
-          box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4);
-          width: 100%;
-          max-width: ${is80mm ? '480px' : '400px'};
-          max-height: 90vh;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        ">
-          <!-- Header Modal -->
-          <div style="
-            background: #f8fafc;
-            border-bottom: 1px solid #e2e8f0;
-            padding: 12px 18px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-          ">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 20px;">🖨️</span>
-              <div>
-                <div style="font-size: 14px; font-weight: 700; color: #0f172a;">Virtual Thermal Simulator</div>
-                <div style="font-size: 11px; color: #64748b; display: flex; align-items: center; gap: 6px;">
-                  <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
-                  <span>Kertas ${this.paperWidth} (${charCols} karakter/baris)</span>
-                </div>
-              </div>
-            </div>
-            <button type="button" onclick="window.closeVirtualReceiptSimulator();" style="
-              background: #e2e8f0;
-              border: none;
-              color: #475569;
-              width: 28px;
-              height: 28px;
-              border-radius: 50%;
-              cursor: pointer;
-              font-size: 16px;
-              line-height: 1;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            ">&times;</button>
-          </div>
+    if (!Array.isArray(window._virtualPrintHistory)) {
+      window._virtualPrintHistory = [];
+    }
 
-          <!-- Body Scrollable with Realistic Thermal Paper -->
-          <div style="
-            padding: 20px 16px;
-            background: #f1f5f9;
-            overflow-y: auto;
-            display: flex;
-            justify-content: center;
-            flex: 1;
-          ">
-            <div id="virtualReceiptPaper" style="
-              background: #ffffff;
-              width: ${paperWidthPx};
-              box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
-              padding: 24px 14px 28px 14px;
-              position: relative;
-              font-family: 'Courier New', Courier, 'Lucida Console', monospace;
-              border-top: 3px dashed #94a3b8;
-              border-bottom: 3px dashed #94a3b8;
-            ">
-              ${receiptContentHtml}
-            </div>
-          </div>
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const cleanStation = String(targetLabel || this.printerId || 'Struk')
+      .replace(/^virtual_/i, '')
+      .replace(/_/g, ' ')
+      .toUpperCase();
 
-          <!-- Footer Actions -->
-          <div style="
-            background: #ffffff;
-            border-top: 1px solid #e2e8f0;
-            padding: 12px 16px;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            justify-content: space-between;
-          ">
-            <button type="button" onclick="window.copyVirtualReceiptText();" style="
-              background: #f1f5f9;
-              border: 1px solid #cbd5e1;
-              color: #334155;
-              padding: 8px 12px;
-              border-radius: 8px;
-              font-size: 12px;
-              font-weight: 600;
-              cursor: pointer;
-              display: inline-flex;
-              align-items: center;
-              gap: 4px;
-            ">
-              📋 Salin Teks
-            </button>
-            <button type="button" onclick="window.printVirtualReceiptPaper();" style="
-              background: #0284c7;
-              border: none;
-              color: #ffffff;
-              padding: 8px 14px;
-              border-radius: 8px;
-              font-size: 12px;
-              font-weight: 600;
-              cursor: pointer;
-              display: inline-flex;
-              align-items: center;
-              gap: 4px;
-            ">
-              🖨️ Cetak (Browser)
-            </button>
-            <button type="button" onclick="window.closeVirtualReceiptSimulator();" style="
-              background: #e2e8f0;
-              border: none;
-              color: #1e293b;
-              padding: 8px 14px;
-              border-radius: 8px;
-              font-size: 12px;
-              font-weight: 600;
-              cursor: pointer;
-            ">
-              Tutup
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
+    window._virtualPrintHistory.push({
+      station: cleanStation,
+      paperWidth: this.paperWidth,
+      paperWidthPx: paperWidthPx,
+      is80mm: is80mm,
+      charCols: charCols,
+      html: receiptContentHtml,
+      plainText: plainText,
+      time: timeStr,
+    });
 
-    window._lastVirtualReceiptText = plainText;
+    if (window._virtualPrintHistory.length > 20) {
+      window._virtualPrintHistory.shift();
+    }
+
+    window._virtualPrintActiveIndex = window._virtualPrintHistory.length - 1;
+    window.openVirtualReceiptSimulator(window._virtualPrintActiveIndex);
   }
 
   parseEscPos(commands) {
@@ -497,9 +433,251 @@ class Printer {
 }
 
 // Global Virtual Printer Helpers
-window.closeVirtualReceiptSimulator = function() {
+window.openVirtualReceiptSimulator = function(index) {
+  const history = Array.isArray(window._virtualPrintHistory) ? window._virtualPrintHistory : [];
+  if (history.length === 0) return;
+
+  const activeIdx = (typeof index === 'number' && index >= 0 && index < history.length)
+    ? index
+    : history.length - 1;
+  window._virtualPrintActiveIndex = activeIdx;
+
+  const current = history[activeIdx];
+  window._lastVirtualReceiptText = current.plainText;
+
+  let modal = document.getElementById('lakasir-virtual-printer-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'lakasir-virtual-printer-modal';
+    document.body.appendChild(modal);
+  }
+
+  let tabsHtml = '';
+  if (history.length > 1) {
+    const tabItems = history.map((slip, idx) => {
+      const isActive = idx === activeIdx;
+      return `
+        <button type="button" onclick="window.openVirtualReceiptSimulator(${idx});" style="
+          background: ${isActive ? '#0f172a' : '#ffffff'};
+          color: ${isActive ? '#ffffff' : '#334155'};
+          border: 1px solid ${isActive ? '#0f172a' : '#cbd5e1'};
+          padding: 5px 10px;
+          border-radius: 9999px;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        ">
+          #${idx + 1} ${slip.station} (${slip.time})
+        </button>
+      `;
+    }).join('');
+
+    tabsHtml = `
+      <div style="
+        background: #f1f5f9;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 8px 14px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+      ">
+        ${tabItems}
+      </div>
+    `;
+  }
+
+  modal.innerHTML = `
+    <div style="
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.75);
+      backdrop-filter: blur(4px);
+      padding: 16px;
+      overflow-y: auto;
+    " onclick="if(event.target === this) window.closeVirtualReceiptSimulator();">
+      <div style="
+        background: #ffffff;
+        border-radius: 16px;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4);
+        width: 100%;
+        max-width: ${current.is80mm ? '500px' : '420px'};
+        max-height: 90vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      ">
+        <!-- Header Modal -->
+        <div style="
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
+          padding: 12px 18px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        ">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 20px;">🖨️</span>
+            <div>
+              <div style="font-size: 14px; font-weight: 700; color: #0f172a;">
+                Virtual Thermal Simulator — ${current.station}
+              </div>
+              <div style="font-size: 11px; color: #64748b; display: flex; align-items: center; gap: 6px;">
+                <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
+                <span>Kertas ${current.paperWidth} (${current.charCols} karakter/baris) • ${history.length} struk tercetak</span>
+              </div>
+            </div>
+          </div>
+          <button type="button" onclick="window.closeVirtualReceiptSimulator();" style="
+            background: #e2e8f0;
+            border: none;
+            color: #475569;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 16px;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          ">&times;</button>
+        </div>
+
+        ${tabsHtml}
+
+        <!-- Body Scrollable with Realistic Thermal Paper -->
+        <div style="
+          padding: 20px 16px;
+          background: #f1f5f9;
+          overflow-y: auto;
+          display: flex;
+          justify-content: center;
+          flex: 1;
+        ">
+          <div id="virtualReceiptPaper" style="
+            background: #ffffff;
+            width: ${current.paperWidthPx};
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+            padding: 24px 14px 28px 14px;
+            position: relative;
+            font-family: 'Courier New', Courier, 'Lucida Console', monospace;
+            border-top: 3px dashed #94a3b8;
+            border-bottom: 3px dashed #94a3b8;
+          ">
+            ${current.html}
+          </div>
+        </div>
+
+        <!-- Footer Actions -->
+        <div style="
+          background: #ffffff;
+          border-top: 1px solid #e2e8f0;
+          padding: 12px 16px;
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          justify-content: space-between;
+        ">
+          <div style="display: flex; gap: 6px;">
+            <button type="button" onclick="window.copyVirtualReceiptText();" style="
+              background: #f1f5f9;
+              border: 1px solid #cbd5e1;
+              color: #334155;
+              padding: 8px 12px;
+              border-radius: 8px;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+            ">
+              📋 Salin Teks
+            </button>
+            <button type="button" onclick="window.printVirtualReceiptPaper();" style="
+              background: #0284c7;
+              border: none;
+              color: #ffffff;
+              padding: 8px 12px;
+              border-radius: 8px;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+            ">
+              🖨️ Cetak / PDF
+            </button>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            ${history.length > 1 ? `<button type="button" onclick="window.clearVirtualReceiptHistory();" style="
+              background: #fee2e2;
+              border: none;
+              color: #b91c1c;
+              padding: 8px 10px;
+              border-radius: 8px;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+            ">Bersihkan</button>` : ''}
+            <button type="button" onclick="window.closeVirtualReceiptSimulator();" style="
+              background: #e2e8f0;
+              border: none;
+              color: #1e293b;
+              padding: 8px 14px;
+              border-radius: 8px;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+            ">
+              Tutup
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+window.clearVirtualReceiptHistory = function() {
+  window._virtualPrintHistory = [];
   const modal = document.getElementById('lakasir-virtual-printer-modal');
   if (modal) {
+    modal.innerHTML = '';
+  }
+};
+
+window.closeVirtualReceiptSimulator = function() {
+  const modal = document.getElementById('lakasir-virtual-printer-modal');
+  if (!modal) return;
+
+  const count = Array.isArray(window._virtualPrintHistory) ? window._virtualPrintHistory.length : 0;
+  if (count > 0) {
+    modal.innerHTML = `
+      <button type="button" onclick="window.openVirtualReceiptSimulator();" style="
+        position: fixed;
+        bottom: 18px;
+        right: 18px;
+        z-index: 99990;
+        background: #0f172a;
+        color: #ffffff;
+        border: 1px solid #334155;
+        border-radius: 9999px;
+        padding: 8px 14px;
+        font-size: 12px;
+        font-weight: 600;
+        box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      ">
+        <span>🖨️</span>
+        <span>Riwayat Struk Virtual (${count})</span>
+      </button>
+    `;
+  } else {
     modal.innerHTML = '';
   }
 };

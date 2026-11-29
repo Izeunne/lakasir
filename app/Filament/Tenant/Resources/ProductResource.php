@@ -28,6 +28,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Pennant\Feature;
 
 class ProductResource extends Resource
@@ -121,6 +122,13 @@ class ProductResource extends Resource
                     ->toggleable()
                     ->visible(Feature::active(ProductStock::class))
                     ->translateLabel(),
+                ToggleColumn::make('is_favorite')
+                    ->label(__('Favorit'))
+                    ->toggleable()
+                    ->visible(fn () => Schema::hasColumn('products', 'is_favorite')),
+                ToggleColumn::make('show')
+                    ->label(__('Tampil'))
+                    ->toggleable(),
             ])
             ->searchPlaceholder(__('Search (SKU, name, barcode)'))
             ->filters([
@@ -179,6 +187,7 @@ class ProductResource extends Resource
                 ]),
             $this->generateNameFormComponent()
                 ->columnSpanFull(),
+            $this->generateDescriptionFormComponent(),
             $this->generateBarcodeFormComponent()
                 ->columnSpanFull(),
             $this->generateSkuFormComponent(),
@@ -191,6 +200,7 @@ class ProductResource extends Resource
             $this->generateTypeFormComponent()
                 ->columnSpan(1),
             $this->generateNonStockFormComponent(),
+            $this->generateFavoriteFormComponent(),
             $this->generateVariationFormComponent()
                 ->columnSpanFull(),
         ];
@@ -207,6 +217,9 @@ class ProductResource extends Resource
             Infolists\Components\ImageEntry::make('hero_images'),
             Infolists\Components\TextEntry::make('name')
                 ->translateLabel(),
+            Infolists\Components\TextEntry::make('description')
+                ->label(__('Deskripsi'))
+                ->visible(fn (Product $record) => Schema::hasColumn('products', 'description') && ! empty($record->description)),
             Infolists\Components\TextEntry::make('category.name')
                 ->translateLabel(),
             Infolists\Components\TextEntry::make('sku')

@@ -69,6 +69,9 @@ Route::middleware([
             ->name('selling.preview-receipts');
         Route::get('/member/sellings/{selling}/receipt-pdf', [SellingReceiptPdfController::class, 'generate'])
             ->name('selling.receipt.pdf');
+        Route::post('/member/printer/lan-relay', [PrinterController::class, 'lanRelay'])
+            ->middleware('auth')
+            ->name('printer.lan-relay');
         Route::get('/reset-password/{token}', ResetPassword::class)
             ->middleware('guest')
             ->name('reset-password.index');

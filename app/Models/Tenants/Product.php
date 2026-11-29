@@ -29,6 +29,14 @@ class Product extends Model
 
     protected $guarded = ['id', 'hero_images_url', 'expired'];
 
+    protected $casts = [
+        'show' => 'boolean',
+        'is_non_stock' => 'boolean',
+        'is_favorite' => 'boolean',
+        'allow_change_price' => 'boolean',
+        'allow_mark_unsellable' => 'boolean',
+    ];
+
     protected $appends = ['hero_image'];
 
     private int $expiredDay = 20;

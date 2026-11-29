@@ -95,7 +95,7 @@ class PrintBridgeService
                     'category_ids' => $categoryIds,
                     'show_price' => $showPrice,
                     'show_header' => true,
-                    'print_on_draft' => $isKitchenOrBar,
+                    'print_on_draft' => $isKitchenOrBar || Printer::count() === 0,
                     'copies' => 1,
                     'is_active' => true,
                 ]);
@@ -356,6 +356,110 @@ class PrintBridgeService
                         'copy' => $i + 1,
                     ],
                 ]);
+            }
+        }
+
+        // Fallback: Jika tidak ada stasiun dapur/checker khusus yang mencetak draf,
+        // antrekan ke printer kasir / printer default agar draf tidak hilang
+        if (empty($queuedJobs)) {
+            $fallbackPrinter = $activePrinters->firstWhere('show_price', true) ?: $activePrinters->first();
+            if ($fallbackPrinter) {
+                $copies = max(1, min(5, (int) ($fallbackPrinter->copies ?? 1)));
+                $paperWidth = $fallbackPrinter->paper_width ?: '58mm';
+                $targetPrinter = $fallbackPrinter->device_id;
+
+                $metaRows = [
+                    ['label' => 'Station', 'value' => strtoupper($fallbackPrinter->name)],
+                    ['label' => 'Draf / Order', 'value' => (string) ($draft->name ?? ('#' . $draft->id))],
+                    ['label' => 'Waktu', 'value' => now()->format('d/m/Y H:i')],
+                    ['label' => 'Kasir', 'value' => (string) ($draft->user?->name ?? 'Kasir')],
+                ];
+
+                if (! empty($draft->order_type_label) && $draft->order_type_label !== '-') {
+                    $metaRows[] = ['label' => 'Tipe Pesanan', 'value' => strtoupper((string) $draft->order_type_label)];
+                }
+
+                if (! empty($draft->table?->number)) {
+                    $metaRows[] = ['label' => 'Meja', 'value' => (string) $draft->table->number];
+                }
+
+                $layoutItems = [];
+                $ticketItems = [];
+                $totalQty = 0;
+
+                foreach ($itemsCollection as $item) {
+                    $productName = $item['product']['name'] ?? 'Item';
+                    $qty = (float) ($item['qty'] ?? 1);
+                    $totalQty += $qty;
+                    $isAdditional = ! empty($item['is_additional']);
+                    $displayName = ($isAdditional ? '[TAMBAHAN] ' : '') . $productName;
+
+                    $modifiers = [];
+                    if (! empty($item['selected_variations']) && is_array($item['selected_variations'])) {
+                        foreach ($item['selected_variations'] as $v) {
+                            $modifiers[] = ($v['variation_name'] ?? '') . ': ' . ($v['option_name'] ?? '');
+                        }
+                    }
+
+                    $notes = [];
+                    if (! empty($item['note'])) {
+                        $notes[] = $item['note'];
+                    }
+
+                    $ticketItems[] = [
+                        'product_name' => $displayName,
+                        'qty' => $qty,
+                        'modifiers' => $modifiers,
+                        'notes' => $notes,
+                    ];
+
+                    $layoutItems[] = [
+                        'type' => 'item',
+                        'qty' => $qty,
+                        'name' => $displayName,
+                        'modifiers' => $modifiers,
+                        'note' => $item['note'] ?? null,
+                    ];
+                }
+
+                for ($i = 0; $i < $copies; $i++) {
+                    $queuedJobs[] = PrintQueue::create([
+                        'outlet_id' => $outletId,
+                        'queue_type' => 'kitchen',
+                        'station_id' => (string) $fallbackPrinter->id,
+                        'target_printer' => $targetPrinter,
+                        'selling_id' => null,
+                        'status' => 'queued',
+                        'type' => 'kitchen_ticket',
+                        'paper_width' => $paperWidth,
+                        'layout' => [
+                            'header' => [
+                                'title' => '*** ' . strtoupper($fallbackPrinter->name) . ' (DRAF) ***',
+                                'meta' => $metaRows,
+                            ],
+                            'items' => $layoutItems,
+                            'footer' => [
+                                'total_qty' => $totalQty,
+                                'status' => 'DRAF - SEGERA DISIAPKAN',
+                            ],
+                        ],
+                        'ticket' => [
+                            'title' => strtoupper($fallbackPrinter->name) . ' (DRAF)',
+                            'meta' => $metaRows,
+                            'items' => $ticketItems,
+                            'total_items' => $totalQty,
+                        ],
+                        'payload' => [
+                            'draft_id' => $draft->id,
+                            'printer_id' => $fallbackPrinter->id,
+                            'printer_name' => $fallbackPrinter->name,
+                            'target_printer' => $targetPrinter,
+                            'paper_width' => $paperWidth,
+                            'show_price' => false,
+                            'copy' => $i + 1,
+                        ],
+                    ]);
+                }
             }
         }
 

@@ -21,6 +21,7 @@ use Filament\Tables;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Support\Str;
 
 class Printer extends Page implements HasActions, HasForms, HasTable
 {
@@ -62,6 +63,60 @@ class Printer extends Page implements HasActions, HasForms, HasTable
                     $this->syncFrontendPrinters();
                     Notification::make()
                         ->title(__('Station Printer Berhasil Ditambahkan'))
+                        ->success()
+                        ->send();
+                }),
+
+            Action::make('setup_virtual_simulator')
+                ->label(__('Mode Simulator (Tanpa Printer)'))
+                ->icon('heroicon-o-computer-desktop')
+                ->color('info')
+                ->requiresConfirmation()
+                ->modalHeading(__('Aktifkan Virtual Thermal Simulator?'))
+                ->modalDescription(__('Sistem akan membuatkan Station Printer Virtual (Kasir & Dapur/Checker) agar Anda dapat menguji semua fungsi cetak (Struk Kasir, Nota Dapur, Draf, Buka/Tutup Shift) langsung di layar tanpa printer fisik.'))
+                ->modalSubmitActionLabel(__('Ya, Buat Printer Virtual'))
+                ->action(function (): void {
+                    PrinterModel::updateOrCreate(
+                        ['device_id' => 'virtual_kasir'],
+                        [
+                            'name' => 'Virtual Printer Kasir',
+                            'driver' => 'virtual',
+                            'device_name' => 'Virtual Thermal Simulator (58mm)',
+                            'connection_type' => 'virtual',
+                            'paper_width' => '58mm',
+                            'print_all_categories' => true,
+                            'category_ids' => [],
+                            'show_price' => true,
+                            'show_header' => true,
+                            'print_on_draft' => false,
+                            'copies' => 1,
+                            'is_active' => true,
+                        ]
+                    );
+
+                    PrinterModel::updateOrCreate(
+                        ['device_id' => 'virtual_dapur'],
+                        [
+                            'name' => 'Virtual Printer Dapur / Checker',
+                            'driver' => 'virtual',
+                            'device_name' => 'Virtual Thermal Simulator (58mm)',
+                            'connection_type' => 'virtual',
+                            'paper_width' => '58mm',
+                            'print_all_categories' => true,
+                            'category_ids' => [],
+                            'show_price' => false,
+                            'show_header' => false,
+                            'print_on_draft' => true,
+                            'copies' => 1,
+                            'is_active' => true,
+                        ]
+                    );
+
+                    $this->syncFrontendPrinters();
+
+                    Notification::make()
+                        ->title(__('Virtual Thermal Simulator Aktif'))
+                        ->body(__('2 Station Virtual (Kasir & Dapur) siap digunakan. Silakan klik "Test Cetak" atau coba transaksi di Kasir!'))
                         ->success()
                         ->send();
                 }),
@@ -120,12 +175,13 @@ class Printer extends Page implements HasActions, HasForms, HasTable
                     Components\Select::make('connection_type')
                         ->label(__('Jenis Koneksi Printer'))
                         ->options([
+                            'virtual' => '🖥️ Virtual Thermal Simulator (Tanpa Printer Fisik)',
                             'bluetooth' => '📶 Bluetooth Thermal Printer',
                             'lan' => '🌐 LAN / Network Thermal Printer (IP Address)',
                             'usb' => '🔌 USB Thermal Printer (PC Kasir)',
                             'mobile' => '📱 Terhubung via Mataverse Mobile Bridge',
                         ])
-                        ->default($hasMobilePrinters ? 'mobile' : 'bluetooth')
+                        ->default($hasMobilePrinters ? 'mobile' : 'virtual')
                         ->native(false)
                         ->required()
                         ->live()
@@ -133,6 +189,10 @@ class Printer extends Page implements HasActions, HasForms, HasTable
                             if ($state === 'lan') {
                                 if (! $get('port')) {
                                     $set('port', '9100');
+                                }
+                            } elseif ($state === 'virtual') {
+                                if (! $get('device_name')) {
+                                    $set('device_name', 'Virtual Thermal Simulator');
                                 }
                             }
                         }),
@@ -314,6 +374,10 @@ class Printer extends Page implements HasActions, HasForms, HasTable
                             return "🟢 Terhubung di Mobile ({$seen})";
                         }
 
+                        if ($record->connection_type === 'virtual') {
+                            return '🖥️ Simulator Layar (Tanpa Printer Fisik)';
+                        }
+
                         if ($record->connection_type === 'lan') {
                             return '🌐 IP: ' . ($record->device_id ?: '-');
                         }
@@ -458,7 +522,15 @@ class Printer extends Page implements HasActions, HasForms, HasTable
     {
         $connType = $data['connection_type'] ?? 'bluetooth';
 
-        if ($connType === 'mobile') {
+        if ($connType === 'virtual') {
+            $slug = Str::slug($data['name'] ?? 'simulator', '_');
+            $data['device_id'] = ! empty($data['device_id']) && str_starts_with((string) $data['device_id'], 'virtual')
+                ? $data['device_id']
+                : ('virtual_' . ($slug ?: 'simulator'));
+            $data['device_name'] = ! empty($data['device_name']) ? $data['device_name'] : 'Virtual Thermal Simulator';
+            $data['driver'] = 'virtual';
+            $data['connection_type'] = 'virtual';
+        } elseif ($connType === 'mobile') {
             $mobileId = $data['mobile_device_id'] ?? $data['device_id'] ?? null;
             $mobile = MobilePrinter::where('device_id', $mobileId)->first();
             $data['device_id'] = $mobileId;

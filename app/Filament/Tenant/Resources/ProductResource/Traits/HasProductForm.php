@@ -19,10 +19,12 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Set;
 use Filament\Support\RawJs;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Pennant\Feature;
 
 trait HasProductForm
@@ -109,6 +111,23 @@ trait HasProductForm
             ->translateLabel()
             ->required()
             ->columnSpan(2);
+    }
+
+    public function generateDescriptionFormComponent(): Textarea
+    {
+        return Textarea::make('description')
+            ->label(__('Deskripsi Produk'))
+            ->rows(2)
+            ->visible(fn () => Schema::hasColumn('products', 'description'))
+            ->columnSpanFull();
+    }
+
+    public function generateFavoriteFormComponent(): Toggle
+    {
+        return Toggle::make('is_favorite')
+            ->label(__('Produk Favorit'))
+            ->default(false)
+            ->visible(fn () => Schema::hasColumn('products', 'is_favorite'));
     }
 
     public function generateSkuFormComponent(): TextInput
