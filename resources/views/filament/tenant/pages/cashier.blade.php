@@ -1693,18 +1693,28 @@
                 </template>
               </div>
 
-              <div class="mt-3 flex items-center justify-end gap-2">
-                <x-filament::button color="danger" size="sm" outlined icon="heroicon-o-trash"
-                  x-on:click="deleteDraftFromList(draft.id)">
-                  {{ __('Hapus') }}
-                </x-filament::button>
-                <x-filament::button color="gray" size="sm" icon="heroicon-o-printer"
-                  x-on:click="printDraftFromList(draft.id)">
-                  {{ __('Cetak Tiket') }}
-                </x-filament::button>
-                <x-filament::button size="sm" icon="heroicon-o-arrow-down-tray" x-on:click="loadDraftFromList(draft)">
-                  {{ __('Muat & Bayar / Edit') }}
-                </x-filament::button>
+              <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <button type="button"
+                  x-on:click.stop.prevent="deleteDraftFromList(draft.id)"
+                  :disabled="busyDraftId === draft.id"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/50 dark:bg-gray-900 dark:text-red-400 dark:hover:bg-red-950/40">
+                  <x-heroicon-o-trash class="h-4 w-4" />
+                  <span x-text="busyDraftId === draft.id ? '{{ __('Memproses...') }}' : '{{ __('Hapus') }}'"></span>
+                </button>
+                <button type="button"
+                  x-on:click.stop.prevent="printDraftFromList(draft.id)"
+                  :disabled="busyDraftId === draft.id"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                  <x-heroicon-o-printer class="h-4 w-4" />
+                  <span x-text="busyDraftId === draft.id ? '{{ __('Mencetak...') }}' : '{{ __('Cetak Tiket') }}'"></span>
+                </button>
+                <button type="button"
+                  x-on:click.stop.prevent="loadDraftFromList(draft)"
+                  :disabled="busyDraftId === draft.id"
+                  class="inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  <x-heroicon-o-arrow-down-tray class="h-4 w-4" />
+                  <span>{{ __('Muat & Bayar / Edit') }}</span>
+                </button>
               </div>
             </div>
           </template>
@@ -2389,7 +2399,7 @@
           const paperWidth = printerData.paper_width || '58mm';
           const dividerLine = paperWidth === '80mm'
             ? '------------------------------------------------'
-            : '-------------------------------';
+            : '--------------------------------';
 
           const targetDeviceId = printerData.device_id || printerData.printerId || 'kasir';
           const numCopies = Math.max(1, parseInt(printerData.copies || 1));
@@ -2402,19 +2412,23 @@
             let printerAction = printer.font('a');
 
             if (printerData.show_price) {
-              // FORMAT STRUK DENGAN HARGA (KASIR)
+              // FORMAT STRUK DENGAN HARGA (KASIR) — RAPI TANPA REDUNDANSI QTY
               if (isMerchantCopy) {
                 printerAction.align('center')
-                  .text('*** SALINAN TOKO / UNTUK DISIMPAN ***')
+                  .style('bold')
+                  .text('*** SALINAN TOKO ***')
+                  .style('normal')
                   .align('left')
                   .text(dividerLine);
               }
 
               if (shouldShowHeader && about != undefined && about != null) {
-                printerAction.size(1)
-                  .align('center')
-                  .text(about.shop_name || '')
-                  .size(0);
+                printerAction.align('center')
+                  .tall(true)
+                  .style('bold')
+                  .text(String(about.shop_name || '').toUpperCase())
+                  .style('normal')
+                  .tall(false);
                 if (about.shop_location) {
                   printerAction.text(about.shop_location);
                 }
@@ -2437,19 +2451,27 @@
               } else if (printerData.header && !isMerchantCopy) {
                 printerAction.align('center').text(printerData.header).align('left').text(dividerLine);
               }
-              printerAction.table(['Station', isMerchantCopy ? (printerData.name + ' (Salinan)') : (printerData.name || 'Kasir')]);
-              printerAction.table(['@lang('Cashier')', currentSelling.user.name]);
+              const sellingTime = currentSelling.date
+                ? (() => {
+                    const dt = new Date(String(currentSelling.date).replace(' ', 'T'));
+                    if (isNaN(dt.getTime())) return String(currentSelling.date);
+                    const pad = n => String(n).padStart(2, '0');
+                    return `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}/${dt.getFullYear()} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+                  })()
+                : '';
+              printerAction.table(['No Nota', currentSelling.code || ('#' + currentSelling.id)]);
+              if (sellingTime) {
+                printerAction.table(['Waktu', sellingTime]);
+              }
+              printerAction.table(['@lang('Cashier')', currentSelling.user ? currentSelling.user.name : 'Kasir']);
               if (currentSelling.order_type_label && currentSelling.order_type_label !== '-') {
                 printerAction.table(['@lang('Kategori')', currentSelling.order_type_label]);
               }
               if (currentSelling.table && currentSelling.table.number) {
                 printerAction.table(['@lang('Table')', currentSelling.table.number]);
               }
-              if (currentSelling.payment_method && currentSelling.payment_method.name) {
-                printerAction.table(['@lang('Payment method')', currentSelling.payment_method.name]);
-              }
               if (currentSelling.member && currentSelling.member.name) {
-                printerAction.table(['Member', currentSelling.member.name]);
+                printerAction.table(['Pelanggan', currentSelling.member.name]);
               }
               printerAction.text(dividerLine);
 
@@ -2458,7 +2480,7 @@
                 const cleanName = typeof window.stripLeadingQty === 'function'
                   ? window.stripLeadingQty(sellingDetail.product.name)
                   : sellingDetail.product.name;
-                printerAction.text(cleanName);
+                printerAction.style('bold').text(cleanName).style('normal');
                 if (sellingDetail.selected_variations && sellingDetail.selected_variations.length > 0) {
                   sellingDetail.selected_variations.forEach(v => {
                     let extra = v.price > 0 ? ` (+${moneyFormat(v.price)})` : '';
@@ -2481,26 +2503,28 @@
               });
 
               printerAction.text(dividerLine);
-              if ("@js(feature(SellingTax::class))" == 'true') {
-                printerAction.table(['@lang('Tax')', `${currentSelling.tax}%`])
-                  .table(['@lang('Tax price')', moneyFormat(currentSelling.tax_price)]);
-              }
               printerAction.table(['@lang('Subtotal')', moneyFormat(currentSelling.total_price)]);
-              if ("@js(feature(Discount::class))" == 'true') {
-                printerAction.table([
-                  '@lang('Discount')',
-                  `(${moneyFormat(currentSelling.total_discount_per_item + currentSelling.discount_price)})`
-                ]);
+              const totalDisc = Number(currentSelling.total_discount_per_item || 0) + Number(currentSelling.discount_price || 0);
+              if (totalDisc > 0) {
+                printerAction.table(['@lang('Discount')', '-' + moneyFormat(totalDisc)]);
               }
+              if (Number(currentSelling.tax || 0) > 0) {
+                printerAction.table([`@lang('Tax') (${currentSelling.tax}%)`, moneyFormat(currentSelling.tax_price)]);
+              }
+              const pmLabel = (currentSelling.payment_method && currentSelling.payment_method.name)
+                ? currentSelling.payment_method.name
+                : '@lang('Payed money')';
               printerAction
-                .table(['@lang('Total price')', moneyFormat(currentSelling.grand_total_price)])
+                .style('bold')
+                .table(['TOTAL', moneyFormat(currentSelling.grand_total_price)])
+                .style('normal')
                 .text(dividerLine)
-                .table(['@lang('Payed money')', moneyFormat(currentSelling.payed_money)])
-                .table(['@lang('Change')', moneyFormat(currentSelling.money_changes)])
-                .align('center');
+                .table([pmLabel, moneyFormat(currentSelling.payed_money)])
+                .table(['@lang('Change')', moneyFormat(currentSelling.money_changes)]);
 
-              if (printerData.footer) {
-                printerAction.text(printerData.footer);
+              const footerLine = printerData.footer || 'Terima Kasih Atas Kunjungan Anda';
+              if (footerLine) {
+                printerAction.text(dividerLine).align('center').text(footerLine).align('left');
               }
             } else {
               // FORMAT NOTA CHECKER PETUGAS (DAPUR / BAR) — LEGA & PANJANG PROPORSIONAL
@@ -2564,6 +2588,13 @@
 
     async function executeDraftPrint(draft) {
       if (!draft || !Array.isArray(draft.items_to_print) || draft.items_to_print.length === 0) {
+        return;
+      }
+
+      if (window.LakasirBridge && typeof window.LakasirBridge.isServiceRunning === 'function' && window.LakasirBridge.isServiceRunning()) {
+        if (typeof window.LakasirBridge.triggerPoll === 'function') {
+          window.LakasirBridge.triggerPoll();
+        }
         return;
       }
 
@@ -2934,6 +2965,7 @@
       displayValue: '',
       paymentError: '',
       isSubmitting: false,
+      busyDraftId: null,
 
       variationModalProduct: null,
       variationSelections: {},
@@ -3569,15 +3601,30 @@
         };
       },
 
+      async handleDraftPrintPayload(draftPayload) {
+        if (!draftPayload) return;
+        if (window.LakasirBridge && typeof window.LakasirBridge.isServiceRunning === 'function' && window.LakasirBridge.isServiceRunning()) {
+          if (typeof window.LakasirBridge.triggerPoll === 'function') {
+            window.LakasirBridge.triggerPoll();
+          }
+          return;
+        }
+        await executeDraftPrint(draftPayload);
+      },
+
       async quickSaveDraft() {
         if (!this.validateCartReady() || this.isSubmitting) return;
         this.isSubmitting = true;
         try {
-          const res = await $wire.saveFrontendDraft(this.buildDraftPayload(), true);
+          const wire = this.$wire || $wire;
+          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), true);
           if (res && res.ok) {
             this.drafts = res.drafts || [];
             if (res.clear_cart) {
               this.clearCart();
+            }
+            if (res.draft_payload) {
+              await this.handleDraftPrintPayload(res.draft_payload);
             }
           }
         } finally {
@@ -3598,12 +3645,16 @@
         if (!this.validateCartReady() || this.isSubmitting) return;
         this.isSubmitting = true;
         try {
-          const res = await $wire.saveFrontendDraft(this.buildDraftPayload(), true);
+          const wire = this.$wire || $wire;
+          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), true);
           if (res && res.ok) {
             this.drafts = res.drafts || [];
             this.$dispatch('close-modal', { id: 'save-draft-modal' });
             if (res.clear_cart) {
               this.clearCart();
+            }
+            if (res.draft_payload) {
+              await this.handleDraftPrintPayload(res.draft_payload);
             }
           }
         } finally {
@@ -3616,7 +3667,8 @@
         this.isSubmitting = true;
         this.paymentError = '';
         try {
-          const res = await $wire.saveFrontendDraft(this.buildDraftPayload(), false);
+          const wire = this.$wire || $wire;
+          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
           if (res && res.ok) {
             this.activeDraftId = res.active_draft_id;
             this.draftName = res.draft_name;
@@ -3628,6 +3680,9 @@
               generateButton(this.totalPrice);
             }
             this.$dispatch('open-modal', { id: 'proceed-the-payment' });
+            if (res.draft_payload) {
+              await this.handleDraftPrintPayload(res.draft_payload);
+            }
           }
         } finally {
           this.isSubmitting = false;
@@ -3723,20 +3778,60 @@
       },
 
       async deleteDraftFromList(draftId) {
-        const res = await $wire.deleteFrontendDraft(draftId);
-        if (res && res.ok) {
-          this.drafts = res.drafts || [];
-          if (this.activeDraftId === draftId) {
-            this.activeDraftId = null;
-            this.draftName = '';
+        if (!draftId || this.busyDraftId) return;
+        this.busyDraftId = draftId;
+        try {
+          const wire = this.$wire || $wire;
+          const res = await wire.deleteFrontendDraft(Number(draftId));
+          if (res && res.ok) {
+            this.drafts = Array.isArray(res.drafts)
+              ? res.drafts
+              : this.drafts.filter((d) => Number(d.id) !== Number(draftId));
+            if (Number(this.activeDraftId) === Number(draftId)) {
+              this.activeDraftId = null;
+              this.draftName = '';
+            }
+            if (this.drafts.length === 0) {
+              this.$dispatch('close-modal', { id: 'draft-list-modal' });
+            }
           }
+        } catch (err) {
+          console.error('deleteDraftFromList error:', err);
+          if (typeof FilamentNotification !== 'undefined') {
+            new FilamentNotification()
+              .title('{{ __('Gagal Menghapus Draft') }}')
+              .body(err?.message || '{{ __('Terjadi kesalahan saat menghapus draft.') }}')
+              .danger()
+              .send();
+          }
+        } finally {
+          this.busyDraftId = null;
         }
       },
 
       async printDraftFromList(draftId) {
-        const res = await $wire.printFrontendDraft(draftId);
-        if (res && res.ok) {
-          this.drafts = res.drafts || [];
+        if (!draftId || this.busyDraftId) return;
+        this.busyDraftId = draftId;
+        try {
+          const wire = this.$wire || $wire;
+          const res = await wire.printFrontendDraft(Number(draftId));
+          if (res && Array.isArray(res.drafts)) {
+            this.drafts = res.drafts;
+          }
+          if (res && res.ok && res.draft_payload) {
+            await this.handleDraftPrintPayload(res.draft_payload);
+          }
+        } catch (err) {
+          console.error('printDraftFromList error:', err);
+          if (typeof FilamentNotification !== 'undefined') {
+            new FilamentNotification()
+              .title('{{ __('Gagal Mencetak Tiket Draft') }}')
+              .body(err?.message || '{{ __('Terjadi kesalahan saat mengirim tiket draft ke printer.') }}')
+              .danger()
+              .send();
+          }
+        } finally {
+          this.busyDraftId = null;
         }
       },
 
