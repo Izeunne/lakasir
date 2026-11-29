@@ -918,16 +918,16 @@ trait CartInteraction
         }
     }
 
-    public function printDraft(int $draftId, bool $forceAll = true): void
+    public function printDraft(int $draftId, bool $forceAll = true, bool $dispatchBrowserEvent = true): ?array
     {
         $draft = CartDraft::with(['table', 'user', 'member'])->find($draftId);
         if (! $draft) {
-            return;
+            return null;
         }
 
         $items = $draft->items ?? [];
         if (empty($items)) {
-            return;
+            return null;
         }
 
         $productIds = collect($items)->pluck('product_id')->unique()->toArray();
@@ -953,20 +953,27 @@ trait CartInteraction
             ];
         }
 
+        $cashierName = $draft->user?->name
+            ?? (function_exists('pos_user') ? pos_user()?->name : null)
+            ?? auth()->user()?->name
+            ?? 'Kasir';
+
         $draftPayload = [
             'id' => $draft->id,
             'name' => $draft->name,
             'order_type' => $draft->order_type,
             'order_type_label' => $draft->order_type_label,
             'table' => $draft->table ? ['number' => $draft->table->number] : null,
-            'user' => ['name' => $draft->user?->name ?? Filament::auth()->user()?->name ?? 'Kasir'],
+            'user' => ['name' => $cashierName],
             'created_at' => $draft->created_at?->format('d/m/Y H:i') ?? now()->format('d/m/Y H:i'),
             'items_to_print' => $itemsToPrint,
             'has_additions' => false,
             'is_reprint' => true,
         ];
 
-        $this->dispatch('draft-saved', draft: $draftPayload);
+        if ($dispatchBrowserEvent) {
+            $this->dispatch('draft-saved', draft: $draftPayload);
+        }
 
         try {
             \App\Services\PrintBridgeService::queueDraftPrints($draft, $itemsToPrint);
@@ -988,8 +995,11 @@ trait CartInteraction
             ->body(__('Tiket draft ":name" berhasil dikirim ke printer station terkait.', ['name' => $draft->name]))
             ->success()
             ->send();
+
+        return $draftPayload;
     }
 
+    #[Renderless]
     public function saveFrontendDraft(array $payload, bool $clearCartAfter = true): array
     {
         $items = $payload['items'] ?? [];
