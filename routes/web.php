@@ -56,6 +56,10 @@ Route::middleware([
 ])->group(function () {
     Route::post('/member/printer/lan-relay', [\App\Http\Controllers\PrinterController::class, 'lanRelay'])
         ->name('web.printer.lan-relay');
+    Route::post('/member/cashier/pay', [\App\Http\Controllers\CashierCheckoutController::class, 'pay'])
+        ->name('web.cashier.pay');
+    Route::post('/member/cashier/draft', [\App\Http\Controllers\CashierCheckoutController::class, 'saveDraft'])
+        ->name('web.cashier.draft');
 });
 
 Route::middleware([

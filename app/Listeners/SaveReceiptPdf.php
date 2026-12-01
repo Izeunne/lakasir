@@ -17,10 +17,24 @@ class SaveReceiptPdf
      */
     public function handle(SellingCreated $event): void
     {
+        $selling = $event->selling;
+
+        if (! empty($event->data['defer_pdf'])) {
+            dispatch(function () use ($selling) {
+                try {
+                    app(ReceiptPdfService::class)->saveToStorage($selling);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to auto-save receipt PDF for Selling #'.$selling->id.': '.$e->getMessage());
+                }
+            })->afterResponse();
+
+            return;
+        }
+
         try {
-            $this->receiptPdfService->saveToStorage($event->selling);
+            $this->receiptPdfService->saveToStorage($selling);
         } catch (\Throwable $e) {
-            Log::warning('Failed to auto-save receipt PDF for Selling #'.$event->selling->id.': '.$e->getMessage());
+            Log::warning('Failed to auto-save receipt PDF for Selling #'.$selling->id.': '.$e->getMessage());
         }
     }
 }

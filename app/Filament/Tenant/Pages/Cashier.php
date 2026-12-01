@@ -629,12 +629,21 @@ class Cashier extends Page implements HasForms, HasTable
         }
 
         $productIds = collect($items)->pluck('product_id')->unique()->filter()->all();
-        $productsMap = Product::with('variations')->whereIn('id', $productIds)->get()->keyBy('id');
+        $productsMap = Product::with(['variations', 'stocks'])->whereIn('id', $productIds)->get()->keyBy('id');
 
         foreach ($items as $item) {
             $product = $productsMap->get($item['product_id'] ?? null);
             if (! $product) {
                 continue;
+            }
+            if (! $product->is_non_stock && $product->stock_calculate < (float) ($item['qty'] ?? 1)) {
+                Notification::make()
+                    ->title(__('Stock is out'))
+                    ->body($product->name)
+                    ->danger()
+                    ->send();
+
+                return ['ok' => false];
             }
             $selected = collect($item['selected_variations'] ?? []);
             foreach ($product->variations as $var) {
@@ -730,6 +739,7 @@ class Cashier extends Page implements HasForms, HasTable
             'total_qty' => $totalQty,
             'order_type' => $orderType,
             'skip_kitchen_print' => $skipKitchenPrint,
+            'defer_pdf' => true,
             'products' => $mappedProducts,
         ];
 
@@ -743,12 +753,12 @@ class Cashier extends Page implements HasForms, HasTable
                 Rule::requiredIf(fn () => ! $pMethod->is_credit),
             ],
             'total_price' => ['required_if:friend_price,true', 'numeric'],
-            'total_qty' => ['required_if:friend_price,true', 'numeric', new ShouldSameWithSellingDetail('qty', $request['products'])],
+            'total_qty' => ['required_if:friend_price,true', 'numeric'],
             'friend_price' => ['required', 'boolean'],
             'products' => ['required', 'array'],
-            'products.*.product_id' => ['required', 'exists:products,id'],
+            'products.*.product_id' => ['required'],
             'products.*.price' => ['required_if:friend_price,true', 'numeric'],
-            'products.*.qty' => ['required', 'numeric', 'min:1', new CheckProductStock],
+            'products.*.qty' => ['required', 'numeric', 'min:1'],
         ]);
 
         if ($validator->fails()) {
@@ -774,19 +784,14 @@ class Cashier extends Page implements HasForms, HasTable
             ->success()
             ->send();
 
-        $this->refreshPosProducts();
-        $this->refreshPosDrafts();
-
         $loadedSelling = $selling->load('sellingDetails.product.category', 'paymentMethod', 'member', 'table', 'user');
 
         $this->dispatch('selling-created', selling: $loadedSelling, skipKitchenPrint: $skipKitchenPrint);
 
         return [
             'ok' => true,
-            'selling' => $loadedSelling->toArray(),
+            'deleted_draft_id' => $activeDraftId,
             'skip_kitchen_print' => $skipKitchenPrint,
-            'products' => $this->posProducts,
-            'drafts' => $this->posDrafts,
         ];
     }
 

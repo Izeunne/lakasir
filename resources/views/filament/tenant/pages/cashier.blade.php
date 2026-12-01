@@ -3610,23 +3610,60 @@
         await executeDraftPrint(draftPayload);
       },
 
+      async postJson(url, data) {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-CSRF-TOKEN': csrfToken,
+          },
+          body: JSON.stringify(data),
+        });
+        const json = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const firstError = json?.errors ? Object.values(json.errors).flat()[0] : null;
+          throw new Error(firstError || json?.message || '{{ __('Terjadi kesalahan pada server.') }}');
+        }
+        return json;
+      },
+
+      upsertDraftInList(draft) {
+        if (!draft || !draft.id) return;
+        const idx = this.drafts.findIndex((d) => d.id === draft.id);
+        if (idx !== -1) {
+          this.drafts.splice(idx, 1);
+        }
+        this.drafts.unshift(draft);
+      },
+
       async quickSaveDraft() {
         if (!this.validateCartReady() || this.isSubmitting) return;
         this.isSubmitting = true;
         try {
-          const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
+          const res = await this.postJson('/member/cashier/draft', {
+            payload: this.buildDraftPayload(),
+            clear_cart_after: false,
+          });
           if (res && res.ok) {
             this.activeDraftId = res.active_draft_id;
             this.draftName = res.draft_name;
-            this.drafts = res.drafts || [];
-            if (res.clear_cart) {
-              this.clearCart();
-            }
+            this.upsertDraftInList(res.draft);
+            new FilamentNotification()
+              .title('{{ __('Draft Pesanan Disimpan') }}')
+              .body('{{ __('Pesanan berhasil disimpan ke daftar draft sementara.') }}')
+              .success()
+              .send();
             if (res.draft_payload) {
-              await this.handleDraftPrintPayload(res.draft_payload);
+              this.handleDraftPrintPayload(res.draft_payload);
             }
           }
+        } catch (err) {
+          new FilamentNotification()
+            .title(err?.message || '{{ __('Gagal menyimpan draft') }}')
+            .danger()
+            .send();
         } finally {
           this.isSubmitting = false;
         }
@@ -3645,20 +3682,29 @@
         if (!this.validateCartReady() || this.isSubmitting) return;
         this.isSubmitting = true;
         try {
-          const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft(this.buildDraftPayload(), false);
+          const res = await this.postJson('/member/cashier/draft', {
+            payload: this.buildDraftPayload(),
+            clear_cart_after: false,
+          });
           if (res && res.ok) {
             this.activeDraftId = res.active_draft_id;
             this.draftName = res.draft_name;
-            this.drafts = res.drafts || [];
+            this.upsertDraftInList(res.draft);
             this.$dispatch('close-modal', { id: 'save-draft-modal' });
-            if (res.clear_cart) {
-              this.clearCart();
-            }
+            new FilamentNotification()
+              .title('{{ __('Draft Pesanan Disimpan') }}')
+              .body('{{ __('Pesanan berhasil disimpan ke daftar draft sementara.') }}')
+              .success()
+              .send();
             if (res.draft_payload) {
-              await this.handleDraftPrintPayload(res.draft_payload);
+              this.handleDraftPrintPayload(res.draft_payload);
             }
           }
+        } catch (err) {
+          new FilamentNotification()
+            .title(err?.message || '{{ __('Gagal menyimpan draft') }}')
+            .danger()
+            .send();
         } finally {
           this.isSubmitting = false;
         }
@@ -3669,12 +3715,14 @@
         this.isSubmitting = true;
         this.paymentError = '';
         try {
-          const wire = this.$wire || $wire;
-          const res = await wire.saveFrontendDraft({ ...this.buildDraftPayload(), is_proceed_payment: true }, false);
+          const res = await this.postJson('/member/cashier/draft', {
+            payload: { ...this.buildDraftPayload(), is_proceed_payment: true },
+            clear_cart_after: false,
+          });
           if (res && res.ok) {
             this.activeDraftId = res.active_draft_id;
             this.draftName = res.draft_name;
-            this.drafts = res.drafts || [];
+            this.upsertDraftInList(res.draft);
             this.payedMoney = 0;
             this.displayPayedMoney = '';
             this.displayValue = '';
@@ -3683,9 +3731,14 @@
             }
             this.$dispatch('open-modal', { id: 'proceed-the-payment' });
             if (res.draft_payload) {
-              await this.handleDraftPrintPayload(res.draft_payload);
+              this.handleDraftPrintPayload(res.draft_payload);
             }
           }
+        } catch (err) {
+          new FilamentNotification()
+            .title(err?.message || '{{ __('Gagal memproses draft') }}')
+            .danger()
+            .send();
         } finally {
           this.isSubmitting = false;
         }
@@ -3715,11 +3768,39 @@
             due_date: this.dueDate || null,
             friend_price: false,
           };
-          const res = await $wire.proceedFrontendPayment(payload);
+          const res = await this.postJson('/member/cashier/pay', payload);
           if (res && res.ok) {
-            if (Array.isArray(res.products)) this.products = res.products;
-            if (Array.isArray(res.drafts)) this.drafts = res.drafts;
+            // Update stok produk & hapus draft langsung di frontend tanpa query ulang seluruh katalog
+            for (const cartItem of this.cart) {
+              const prod = this.products.find((p) => p.id === cartItem.product_id);
+              if (prod && !prod.is_non_stock) {
+                const pu = (cartItem.price_units || []).find((u) => u.id === cartItem.price_unit_id);
+                const multiplier = pu ? (Number(pu.stock) || 1) : 1;
+                prod.stock = Math.max(0, (Number(prod.stock) || 0) - ((Number(cartItem.qty) || 0) * multiplier));
+              }
+            }
+            if (res.deleted_draft_id) {
+              this.drafts = this.drafts.filter((d) => d.id !== res.deleted_draft_id);
+            }
             this.clearCart();
+
+            // Tampilkan modal sukses & jalankan cetak struk langsung tanpa menunggu Livewire re-render
+            selling = res.selling;
+            this.$dispatch('close-modal', { id: 'proceed-the-payment' });
+            this.$dispatch('open-modal', { id: 'success-modal', money_changes: selling.money_changes });
+            this.$nextTick(() => {
+              const changesEl = document.getElementById('changes');
+              if (changesEl) changesEl.innerHTML = moneyFormat(selling.money_changes);
+            });
+
+            new FilamentNotification()
+              .title('{{ __('Transaction created') }}')
+              .success()
+              .send();
+
+            setTimeout(() => {
+              executeMultiPrinterPrint(selling, true, Boolean(res.skip_kitchen_print));
+            }, 50);
           }
         } catch (err) {
           this.paymentError = err?.message || '{{ __('Terjadi kesalahan saat memproses pembayaran.') }}';

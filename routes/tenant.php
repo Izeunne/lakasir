@@ -83,6 +83,12 @@ Route::middleware([
         Route::post('/member/printer/lan-relay', [PrinterController::class, 'lanRelay'])
             ->middleware('auth')
             ->name('printer.lan-relay');
+        Route::post('/member/cashier/pay', [\App\Http\Controllers\CashierCheckoutController::class, 'pay'])
+            ->middleware('auth')
+            ->name('cashier.pay');
+        Route::post('/member/cashier/draft', [\App\Http\Controllers\CashierCheckoutController::class, 'saveDraft'])
+            ->middleware('auth')
+            ->name('cashier.draft');
         Route::get('/reset-password/{token}', ResetPassword::class)
             ->middleware('guest')
             ->name('reset-password.index');
