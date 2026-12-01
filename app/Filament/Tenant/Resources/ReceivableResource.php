@@ -33,6 +33,7 @@ class ReceivableResource extends Resource
         $self = new self();
 
         return $table
+            ->modifyQueryUsing(fn (\Illuminate\Database\Eloquent\Builder $query) => $query->with(['selling', 'member']))
             ->defaultSort('created_at', 'desc')
             ->columns([
                 TextColumn::make('selling.code')

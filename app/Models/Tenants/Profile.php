@@ -38,9 +38,36 @@ class Profile extends Model
         return $this->belongsTo(User::class);
     }
 
+    protected static array $memo = [];
+
+    protected static function booted(): void
+    {
+        static::saved(function (self $profile) {
+            unset(self::$memo[$profile->user_id]);
+        });
+        static::deleted(function (self $profile) {
+            unset(self::$memo[$profile->user_id]);
+        });
+    }
+
     public static function get(array $key = ['*']): Profile
     {
-        return Profile::select($key)->whereUserId(auth()->id())->first() ?? new Profile();
+        $userId = auth()->id();
+        if (! $userId) {
+            return new Profile();
+        }
+
+        if ($key === ['*'] && isset(self::$memo[$userId])) {
+            return self::$memo[$userId];
+        }
+
+        $profile = Profile::select($key)->whereUserId($userId)->first() ?? new Profile();
+
+        if ($key === ['*']) {
+            self::$memo[$userId] = $profile;
+        }
+
+        return $profile;
     }
 
     public static function form(): array

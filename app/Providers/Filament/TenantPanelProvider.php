@@ -148,10 +148,10 @@ class TenantPanelProvider extends PanelProvider
                 Js::make('custom-javascript', resource_path('js/app.js')),
                 Js::make('printer', resource_path('js/printer.js')),
                 Js::make('indexeddb', resource_path('js/indexeddb.js')),
-                Js::make('html5-qrcode', 'https://unpkg.com/html5-qrcode')
+                Js::make('html5-qrcode', 'https://unpkg.com/html5-qrcode')->loadedOnRequest()
             ])
             ->favicon(url('favicon.ico'))
-            ->spa(config('app.spa_mode'))
+            ->spa(config('app.spa_mode', true))
             ->authGuard('web')
             ->path('/member')
             ->homeUrl(fn (): string => Cashier::getUrl())
@@ -278,10 +278,24 @@ class TenantPanelProvider extends PanelProvider
         }
     }
 
+    private static ?About $cachedAbout = null;
+
+    private static bool $aboutLoaded = false;
+
+    private function getCachedAbout(): ?About
+    {
+        if (! self::$aboutLoaded) {
+            self::$aboutLoaded = true;
+            self::$cachedAbout = Schema::hasTable('abouts') ? About::first() : null;
+        }
+
+        return self::$cachedAbout;
+    }
+
     private function initializeDefaultPanel(Panel $panel): void
     {
         try {
-            if (Schema::hasTable('abouts') && $about = About::first()) {
+            if ($about = $this->getCachedAbout()) {
                 $panel->brandName($about->shop_name ?? 'Your Brand')
                     ->brandLogo($about->logo_url ?? $about->photo ?? null);
             }
@@ -293,7 +307,7 @@ class TenantPanelProvider extends PanelProvider
     private function configureTenantBrand(Panel $panel): void
     {
         try {
-            $about = About::first();
+            $about = $this->getCachedAbout();
 
             $panel->brandName($about->shop_name ?? 'Your Brand')
                 ->brandLogo($about->logo_url ?? $about->photo ?? null);
@@ -305,7 +319,7 @@ class TenantPanelProvider extends PanelProvider
     private function isNonFnbBusiness(): bool
     {
         try {
-            $about = About::first();
+            $about = $this->getCachedAbout();
 
             return $about && $about->business_type !== 'fnb';
         } catch (\Throwable) {

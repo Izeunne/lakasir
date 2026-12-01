@@ -15,21 +15,29 @@ class Setting extends Model
 
     protected $fillable = ['key', 'value'];
 
+    protected static array $memo = [];
+
     public static function get($key, $default = null)
     {
-        $cacheKey = 'setting_'.$key;
-        $result = null;
-        if (! Cache::get('setting_'.$key)) {
-            $setting = self::where('key', $key)->first();
-
-            $result = $setting ? $setting->value ?? $default : $default;
-
-            Cache::put($cacheKey, $result, now()->addMinutes(3 * 60));
-
-            return $result;
+        if (array_key_exists($key, self::$memo)) {
+            return self::$memo[$key] ?? $default;
         }
 
-        return Cache::get($cacheKey);
+        $cacheKey = 'setting_'.$key;
+        if (Cache::has($cacheKey)) {
+            $cached = Cache::get($cacheKey);
+            self::$memo[$key] = $cached;
+
+            return $cached ?? $default;
+        }
+
+        $setting = self::where('key', $key)->first();
+        $result = $setting ? $setting->value : null;
+
+        Cache::put($cacheKey, $result, now()->addMinutes(3 * 60));
+        self::$memo[$key] = $result;
+
+        return $result ?? $default;
     }
 
     public static function set($key, $value)
@@ -40,8 +48,9 @@ class Setting extends Model
             ['value' => $value]
         );
 
-        // Update the value in cache
+        // Update the value in cache & in-memory memo
         $cacheKey = 'setting_'.$key;
         Cache::put($cacheKey, $value, now()->addMinutes(3 * 60));
+        self::$memo[$key] = $value;
     }
 }

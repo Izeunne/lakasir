@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Facade;
 
 return [
 
-    'spa_mode' => env('SPA_MODE', false),
+    'spa_mode' => env('SPA_MODE', true),
 
     'dark_mode' => env('DARK_MODE', true),
 

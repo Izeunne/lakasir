@@ -43,6 +43,7 @@ class SellingResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['user', 'member']))
             ->defaultSort('created_at', 'desc')
             ->columns([
                 TextColumn::make('code')
@@ -100,7 +101,7 @@ class SellingResource extends Resource
             ->filters([
                 SelectFilter::make('user_id')
                     ->label(__('Cashier'))
-                    ->options(User::all()->mapWithKeys(fn (User $user) => [$user->id => $user->cashier_name])),
+                    ->options(fn () => User::query()->select('id', 'name', 'email')->get()->mapWithKeys(fn (User $user) => [$user->id => $user->cashier_name])),
                 Filter::make('date')
                     ->form([
                         DatePicker::make('start_date')

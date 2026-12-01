@@ -125,7 +125,7 @@ class ProductResource extends Resource
                 ToggleColumn::make('is_favorite')
                     ->label(__('Favorit'))
                     ->toggleable()
-                    ->visible(fn () => Schema::hasColumn('products', 'is_favorite')),
+                    ->visible(fn () => once(fn () => Schema::hasColumn('products', 'is_favorite'))),
                 ToggleColumn::make('show')
                     ->label(__('Tampil'))
                     ->toggleable(),
